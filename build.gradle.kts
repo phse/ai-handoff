@@ -58,6 +58,12 @@ dependencies {
         bundledModule("intellij.grid.types")
         // Ab 2026.3 liegt die VCS-API im eigenen Plugin - nur beim Bauen gegen eine lokale 2026.3 nötig (2026.2 hat es nicht).
         if (platformLocalPath != null && file("$platformLocalPath/Contents/plugins/platform-vcs-plugin").isDirectory) bundledPlugin("com.intellij.platform.vcs")
+        // Lokale 263.7307.352: Change liegt im Produktmodul lib/intellij.platform.vcs.core.jar, LocalChangeList in
+        // lib/intellij.platform.vcs.shared.jar - beide nicht mehr im Klassenpfad von local(); ohne sie scheitern
+        // TaskChangelists und HandoffToolWindowFactory (2026-11-28).
+        for (m in listOf("intellij.platform.vcs.core", "intellij.platform.vcs.shared")) {
+            if (platformLocalPath != null && file("$platformLocalPath/Contents/lib/$m.jar").isFile) bundledModule(m)
+        }
     }
 }
 
