@@ -655,6 +655,13 @@ internal class HandoffPanel(private val project: Project, private val compact: B
         isEditable = false; isOpaque = false; border = null; alignmentX = LEFT_ALIGNMENT
         putClientProperty(javax.swing.JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
         font = UIUtil.getLabelFont()
+        // Links in Kartentexten (Dateien, Web, settings:, action:) wie im Session-Reiter öffnen - bisher taten sie nichts,
+        // man musste z. B. die Custom-Page-Datei einer Checkliste von Hand suchen (2026-11-28).
+        addHyperlinkListener { e ->
+            if (e.eventType != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
+            val link = e.description ?: e.url?.toString() ?: return@addHyperlinkListener
+            SessionLinks.open(project, link, project.basePath)
+        }
     }
 
     /** Eine Claude-Session wartet: fertig (Stop) oder braucht eine Eingabe (Notification). */
