@@ -1000,6 +1000,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private var loading = false
     /** Aus diesem Reiter gesendete Prompts, bis sie im Protokoll stehen. */
     private val pending = mutableListOf<String>()
+    /** Stelle in [PromptHistory] beim Blättern mit ↑/↓; -1 = nicht beim Blättern. */
+    private var historyAt = -1
     /**
      * Texte hinter den Kopier-Links des aktuellen Verlaufs (Kennung → Text), bei jedem Neuzeichnen neu. Hier oben: Der
      * Konstruktor zeichnet den Verlauf schon (weiter unten deklariert war das Feld dann noch null, Sandbox 2026-11-21).
@@ -1400,6 +1402,20 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 send()
             }
         })
+        // ↑/↓ wie im Terminal: frühere Prompts zurückholen (siehe historyStep), sonst bewegen sie die Schreibmarke. Die
+        // Slash-Liste legt sich davor (SlashCompletion übernimmt diese Belegung als Rückfall).
+        inputMap.put(KeyStroke.getKeyStroke("UP"), "handoff.history.up")
+        inputMap.put(KeyStroke.getKeyStroke("DOWN"), "handoff.history.down")
+        actionMap.put("handoff.history.up", object : AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent) {
+                if (!historyStep(-1)) actionMap.get(javax.swing.text.DefaultEditorKit.upAction)?.actionPerformed(e)
+            }
+        })
+        actionMap.put("handoff.history.down", object : AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent) {
+                if (!historyStep(1)) actionMap.get(javax.swing.text.DefaultEditorKit.downAction)?.actionPerformed(e)
+            }
+        })
         transferHandler = ImageDropHandler(transferHandler) { path -> attach(path) }
         // ⌘V erreicht den TransferHandler nicht: Die Editor-Aktion $Paste (TextComponentEditorAction) fügt auch in Swing-Textfelder
         // ein, über EditorCopyPasteHelper - eingefügte Pfade blieben Text (2026-11-19, per Log belegt). Eigene Aktion am Feld
@@ -1751,6 +1767,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
 
     private fun runCommand(cmd: String) {
         if (SlashArguments.needsValue(cmd) != null) { askValue(cmd); return }
+        if (holdForTrust("command")) return
         if (opensDialog(cmd)) file.tab?.let { t -> SwingUtilities.invokeLater { showDialogTerminal(t) } }
         val tab = file.tab ?: return
         if (terminalOpen && SessionTerminals.send(project, tab, cmd)) {
@@ -2035,8 +2052,10 @@ private class SessionEditor(private val project: Project, private val file: Sess
         // Session läuft nicht mehr (z. B. nach einem IDE-Neustart): fortsetzen und den Prompt gleich mitgeben.
         val id = sessionId
         if (resumable && id != null && !(file.tab != null && terminalOpen && !exited(id)) && !(sessions.canReply(id))) {
+            PromptHistory.getInstance(project).add(text); historyAt = -1
             resumeHere(id, text); return
         }
+        if (holdForTrust("prompt")) return
         val tab = file.tab
         // Steht im Terminal schon Text (z. B. ein "@datei" von „Send to Claude Code“), ginge er mit diesem Prompt ab: erst warnen,
         // ein zweites Senden mit demselben Text im Terminal schickt trotzdem.
@@ -2071,6 +2090,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             else -> sessionId?.let { sessions.reply(it, text) } == true
         }
         if (ok) {
+            PromptHistory.getInstance(project).add(text); historyAt = -1
             noticeText = null; renderHint()
             if (removed > 0) notice("Removed $removed invisible character${if (removed > 1) "s" else ""} (BOM, zero-width …) - Claude Code would not send them.", warn = true)
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
@@ -2081,6 +2101,65 @@ private class SessionEditor(private val project: Project, private val file: Sess
         else {
             notice(if (text.startsWith("/")) "Slash commands only reach sessions started here (New Claude Session)." else "Claude is busy - send when it is done, or type in the terminal.")
         }
+    }
+
+    /**
+     * Fragt Claude Code im Terminal dieses Reiters noch nach der Ordner-Freigabe? Nur vor dem Start der Session (ohne ID):
+     * Erst nach der Antwort laufen die Hooks, danach kommt die Frage nicht mehr.
+     */
+    private fun trustAsked(id: String? = sessionId): Boolean {
+        val tab = file.tab ?: return false
+        return id == null && terminalOpen && SessionTerminals.awaitsTrust(project, tab)
+    }
+
+    /**
+     * Steht die Ordner-Freigabe noch, nichts ans Terminal geben: Die Frage schluckte den Text, das Enter wählte eine
+     * Antwort, und der Prompt war weg - das Feld war schon geleert (2026-11-29). Stattdessen das Terminal zeigen.
+     */
+    private fun holdForTrust(what: String): Boolean {
+        val tab = file.tab ?: return false
+        if (!trustAsked()) return false
+        logger<SessionEditor>().info("Handoff: $what held back, Claude Code asks whether to trust the folder")
+        SessionTerminals.show(project, tab)
+        notice("Claude Code first asks whether you trust this folder - answer in the terminal, then send again." +
+            if (what == "prompt") " Your prompt stays here." else "", warn = true)
+        return true
+    }
+
+    /**
+     * ↑/↓ im Feld wie im Terminal: frühere Prompts aus diesem Projekt ([PromptHistory]). ↑ beginnt nur bei leerem Feld, damit
+     * Getipptes nicht verschwindet; geblättert wird, solange das Feld genau den geholten Prompt zeigt und die Schreibmarke in
+     * der ersten (↑) bzw. letzten Zeile (↓) steht - in mehrzeiligen Prompts bewegen die Tasten sonst die Marke. ↓ hinter den
+     * neuesten leert das Feld wieder. false: Taste nicht verbraucht.
+     */
+    private fun historyStep(dir: Int): Boolean {
+        val items = PromptHistory.getInstance(project).items()
+        val text = input.text
+        val browsing = historyAt in items.indices && text == items[historyAt]
+        if (!browsing) historyAt = -1
+        if (dir < 0) {
+            if (items.isEmpty() || !(text.isEmpty() || browsing) || !onEdgeRow(first = true)) return false
+            if (historyAt == 0) return true
+            historyAt = if (historyAt < 0) items.lastIndex else historyAt - 1
+        }
+        else {
+            if (!browsing || !onEdgeRow(first = false)) return false
+            historyAt++
+            if (historyAt > items.lastIndex) { historyAt = -1; input.text = ""; return true }
+        }
+        input.text = items[historyAt]
+        input.caretPosition = input.document.length
+        return true
+    }
+
+    /** Schreibmarke in der ersten bzw. letzten sichtbaren Zeile des Feldes (umbrochene Zeilen zählen einzeln). */
+    private fun onEdgeRow(first: Boolean): Boolean {
+        val c = input.caretPosition
+        val row = runCatching { if (first) javax.swing.text.Utilities.getRowStart(input, c) else javax.swing.text.Utilities.getRowEnd(input, c) }.getOrDefault(-1)
+        if (row >= 0) return if (first) row == 0 else row == input.document.length
+        // Noch nicht gezeichnet: nach Absätzen.
+        val line = input.getLineOfOffset(c)
+        return if (first) line == 0 else line == input.lineCount - 1
     }
 
     /**
@@ -2623,13 +2702,15 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val shellOnly = terminalOpen && exited(id)
         val terminal = terminalOpen && !shellOnly
         val canSend = terminal || (id != null && sessions.canReply(id))
+        // Claude Code fragt nach der Ordner-Freigabe (neues Terminal lief im Hintergrund, die Frage sah man nicht).
+        val trust = terminal && trustAsked(id)
         // ConcurrentHashMap: `null in set` wirft.
         val wasSent = id != null && id in sessions.sent
         val tasks = backgroundTasks().size
         // Offene Karte zu einer Freigabe/Frage dieser Session: Sie ersetzt die Ja/Nein-Leiste unten (beides zugleich verwirrte).
         val askCard = id != null && HandoffService.getInstance(project).proposals.any { it.isPending && it.askSession == id }
         val attached = attachments()
-        val key = listOf(id, shellOnly, waiting?.at, waiting?.listening, working?.since, terminal, canSend, wasSent, tasks, askCard, attached.size, filesOpen, filesPanel.count).joinToString("|")
+        val key = listOf(id, shellOnly, waiting?.at, waiting?.listening, working?.since, terminal, canSend, wasSent, tasks, askCard, attached.size, filesOpen, filesPanel.count, trust).joinToString("|")
         if (key == stateKey) return
         stateKey = key
 
@@ -2637,6 +2718,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             waiting?.finished == true -> "Claude is done · ${time.format(Date(waiting.at))}" to JBColor(0x2A7AA0, 0x5AA8D0)
             waiting != null -> "Claude is waiting for you" to JBColor(0xB04079, 0xC86A9A)
             working != null || wasSent -> "Claude is working…" + (working?.let { " since ${time.format(Date(it.since))}" } ?: "") to JBColor(0x5A9E6F, 0x6FBF85)
+            trust -> "Claude Code asks whether you trust this folder" to JBColor(0xB04079, 0xC86A9A)
             tab != null && !terminal -> "Terminal closed" to UIUtil.getContextHelpForeground()
             id != null && id !in sessions.infos -> "Not running" to UIUtil.getContextHelpForeground()
             id == null && terminal && file.resuming -> "Resuming session…" to UIUtil.getContextHelpForeground()
@@ -2707,6 +2789,16 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 }
             })
         }
+        if (trust && tab != null) {
+            val dir = currentDir()?.let { " <b>" + StringUtil.escapeXmlEntities(SessionEditors.shortPath(it)) + "</b>" }.orEmpty()
+            question.add(JBLabel("<html>Before it starts, Claude Code asks whether you trust the folder$dir. Answer in the terminal - " +
+                "until then, a prompt sent from here would be lost, so Send waits.</html>").apply { alignmentX = 0f })
+            question.add(Box.createVerticalStrut(JBUI.scale(6)))
+            question.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                isOpaque = false; alignmentX = 0f
+                add(ActionLink("Answer in the Terminal") { SessionTerminals.show(project, tab) })
+            })
+        }
         question.isVisible = question.componentCount > 0
         question.revalidate(); question.repaint()
 
@@ -2729,8 +2821,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         applyEmptyText()
         baseHint = when {
             argHint != null -> argHint!!
-            terminal -> "Enter sends, Ctrl+Enter sends right away while Claude works, Shift+Enter adds a line. Slash commands included."
-            canSend -> "Enter sends, Shift+Enter adds a line. Session started outside Handoff: no slash commands."
+            trust -> "Answer Claude Code's folder question in the terminal first - your prompt can wait here."
+            terminal -> "Enter sends, Ctrl+Enter sends right away while Claude works, Shift+Enter adds a line, ↑ earlier prompts. Slash commands included."
+            canSend -> "Enter sends, Shift+Enter adds a line, ↑ earlier prompts. Session started outside Handoff: no slash commands."
             resumable && shellOnly -> "Claude Code has exited in its terminal. Resume continues this session there (claude --resume)."
             resumable && tab != null -> "Terminal tab not found. Still running there? Type /show-in-editor in it. Otherwise Resume (claude --resume)."
             resumable -> "Not running in the IDE terminal. Resume continues it there (claude --resume); only if it is not still open elsewhere."
@@ -2809,7 +2902,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val done = (waiting == null || waiting.finished) && sessions.workingOn(id) == null && (id == null || id !in sessions.sent)
         // Vorangestellte Dateien wie "[offene-datei.md]" (Claude Code hängt die offene Editor-Datei als Kontext an) weglassen -
         // sie passen selten zum nächsten Prompt.
-        val s = (if (tab != null && done && terminalOpen) SessionTerminals.promptSuggestion(project, tab) else null)
+        // Während der Ordner-Freigabe steht die Auswahl "❯ No, exit" da, wo sonst der Vorschlag steht - Tab hätte sie geholt.
+        val s = (if (tab != null && done && terminalOpen && !trustAsked(id)) SessionTerminals.promptSuggestion(project, tab) else null)
             ?.replace(Regex("""^(?:\[[^\]\n]+]\s*)+"""), "")?.trim()?.takeIf { it.isNotEmpty() }
             // Ein Ergebnis, das Handoff selbst ins Terminal getippt hat, ist kein Vorschlag von Claude Code.
             ?.takeUnless { it.startsWith("Result of h") && it.contains("handed over earlier through Handoff") }

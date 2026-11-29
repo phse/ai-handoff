@@ -110,6 +110,9 @@ object SessionTerminals {
     fun typedInput(project: Project, tab: String): String? =
         guard("typedInput") { bridge(project).promptLine(tab)?.takeIf { it.second }?.first }
 
+    /** Fragt Claude Code in diesem Reiter gerade, ob man dem Ordner vertraut (siehe [TerminalBridge.awaitsTrust])? */
+    fun awaitsTrust(project: Project, tab: String): Boolean = guard("trust") { bridge(project).awaitsTrust(tab) } ?: false
+
     private fun <T> guard(what: String, block: () -> T): T? {
         if (!available) return null
         return try { block() } catch (e: LinkageError) { log.warn("Handoff: terminal API not usable ($what)", e); null }
@@ -134,6 +137,9 @@ class TerminalBridge(private val project: Project) {
         private const val ENTER_DELAY_MS = 250
         /** Namenskonvention für Handoffs Terminal-Reiter - nur solche räumt [closeOrphans] weg, nie "Claude" o. Ä. des Nutzers. */
         const val TAB_NAME = "Claude (Handoff)"
+        /** Antworten der Ordner-Freigabe von Claude Code (siehe [awaitsTrust]). */
+        private const val TRUST_YES = "Yes, I trust this folder"
+        private val TRUST_ANSWERS = listOf(TRUST_YES, "No, exit", "No, continue without these permissions")
     }
 
     /**
@@ -236,6 +242,25 @@ class TerminalBridge(private val project: Project) {
             return text to (tail.cursor != null && tail.cursor > inputAt)
         }
         return null
+    }
+
+    /**
+     * Steht die Ordner-Freigabe von Claude Code im Terminal? Beim ersten Start in einem Ordner fragt Claude Code vor allem
+     * anderen „Quick safety check: Is this a project you created or one you trust?“ mit „Yes, I trust this folder“ und
+     * „No, exit“ bzw. „No, continue without these permissions“ (im Bundle von 2.1.332 nachgelesen, 2026-11-29). Getippter
+     * Text geht dort verloren, Enter wählt eine Antwort - ein Prompt aus dem Reiter war so spurlos weg (2026-11-29).
+     * Geprüft wird der Bildschirm, auf dem Claude Code gerade zeichnet (der alternative, sobald dort etwas steht). Die
+     * Auswahl zeigt wie die Eingabezeile "❯" - steht die letzte solche Zeile nicht bei einer Antwort der Frage, ist die
+     * Frage schon beantwortet und die Eingabezeile darunter.
+     */
+    fun awaitsTrust(id: String): Boolean {
+        if (!isOpen(id)) return false
+        val (regular, alternative) = TerminalApi.outputTails(tabs[id]!!, 4_000L)
+        val lines = (if (alternative.text.isNotBlank()) alternative else regular).text.lines().takeLast(40)
+            .map { it.replace(' ', ' ').trim().trim('│').trim() }
+        if (lines.none { TRUST_YES in it }) return false
+        val pointer = lines.lastOrNull { it.startsWith("❯") } ?: return true
+        return TRUST_ANSWERS.any { it in pointer }
     }
 
     fun shell(dir: String) {

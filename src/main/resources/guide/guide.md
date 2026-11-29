@@ -302,6 +302,12 @@ in a terminal tab in the background and opens the session in an editor tab:
 - At the bottom, a field for your prompt: **Enter** sends it, **Shift+Enter** adds a line. It goes to the terminal as
   if you had typed it, so slash commands like `/clear` or `/compact` work too. After `/clear` the tab follows the new
   session.
+- **↑** in the empty prompt field brings back the prompts you sent from session tabs of this project (newest first),
+  **↓** goes forward again and back to the empty field. In a prompt with several lines the keys move the cursor until it
+  reaches the first or last line.
+- The first time Claude Code starts in a folder, it asks in the terminal whether you trust that folder. The tab shows
+  the question with **Answer in the Terminal**; until you have answered, **Send** keeps your prompt in the field
+  instead of losing it to the question.
 - `/resume ` (with a space) lists earlier sessions of the project and of the session's working folder by title and time;
   type to filter, pick one and press Enter: it continues in its own tab (`claude --resume`), not in this terminal.
 - Type `/` in the prompt field: a list suggests slash commands (built-in ones, your commands and skills, those of your

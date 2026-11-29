@@ -59,7 +59,9 @@ object Attachments {
         var time: Long? = null
         fun norm(raw: String): String? {
             var p = raw.substringBefore('#').let { if (it.startsWith("file://")) it.removePrefix("file://") else it }
-            p = java.net.URLDecoder.decode(p.replace("+", "%2B"), Charsets.UTF_8)
+            // Ein "%" ohne zwei Hex-Ziffern dahinter ("100%", "%{http_code}") warf hier, das Neuzeichnen des Reiters brach ab
+            // (1.13.0, idea.log 2026-11-29) - dann den Text unverändert nehmen.
+            p = try { java.net.URLDecoder.decode(p.replace("+", "%2B"), Charsets.UTF_8) } catch (_: IllegalArgumentException) { p }
             p = p.replace(Regex(":\\d+(?::\\d+)?$"), "").trimEnd('.', ',', ';', ':')
             if (p.startsWith("~/")) p = home + p.substring(1)
             if (!p.startsWith("/")) { if (base == null || p.contains("://") || p.isBlank()) return null; p = "$base/$p" }
