@@ -1008,6 +1008,14 @@ private class SessionEditor(private val project: Project, private val file: Sess
      */
     private val copyTexts = HashMap<String, String>()
     /**
+     * Kopier-Links erst beim Darüberfahren (2026-11-29, die vielen „⧉ Copy“ lenkten ab): je Link der Bereich, für den er
+     * gilt, nach jedem Zeichnen neu ermittelt (siehe [scanCopyAreas]). Hier oben aus demselben Grund wie [copyTexts].
+     */
+    private var copyAreas: List<CopyArea> = emptyList()
+    /** Gerade sichtbarer Kopier-Link und die letzte Mausposition über dem Verlauf (null: Maus woanders). */
+    private var copyShown: CopyArea? = null
+    private var copyMouse: java.awt.Point? = null
+    /**
      * Dateien der Session nur neu suchen, wenn neue Einträge da sind (prüft jeden Pfad im Dateisystem). Hier oben: Der
      * Konstruktor ruft updateState schon auf - weiter unten deklariert war das Feld null (NPE, Reiter ging nicht auf, 2026-11-27).
      */
@@ -1094,6 +1102,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             private var tipHref: String? = null
             private var tipText: String? = null
             override fun mouseMoved(e: java.awt.event.MouseEvent) {
+                updateCopyHover(e.point)
                 val href = linkAt(e.point)
                 val tip = when {
                     href?.startsWith(RUN_LINK) == true -> "Run now"
@@ -1111,6 +1120,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         addMouseListener(object : java.awt.event.MouseAdapter() {
             override fun mousePressed(e: java.awt.event.MouseEvent) = popup(e)
             override fun mouseReleased(e: java.awt.event.MouseEvent) = popup(e)
+            override fun mouseExited(e: java.awt.event.MouseEvent) = updateCopyHover(null)
             private fun popup(e: java.awt.event.MouseEvent) {
                 if (!e.isPopupTrigger) return
                 val href = linkAt(e.point)?.takeUnless { it.startsWith(STEPS_LINK) || it.startsWith(TOOL_LINK) || it == MORE_LINK || it.startsWith(PROMPT_LINK) || it.startsWith(RUN_LINK) || it.startsWith(REWIND_LINK) } ?: return
@@ -1127,6 +1137,75 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val doc = pane.document as? javax.swing.text.html.HTMLDocument ?: return null
         val attrs = doc.getCharacterElement(pos).attributes.getAttribute(javax.swing.text.html.HTML.Tag.A) as? javax.swing.text.AttributeSet ?: return null
         return attrs.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String
+    }
+
+    /** Kopier-Link (Text von [start] bis [end]) und der Bereich [from]..[to], über dem er sichtbar ist. */
+    private class CopyArea(val from: Int, val to: Int, val start: Int, val end: Int)
+
+    /**
+     * Kopier-Links in der Hintergrundfarbe zeichnen (vor dem Setzen des Verlaufs): So bleibt ihr Platz, und beim
+     * Darüberfahren springt nichts. CSS :hover und visibility kennt Swing-HTML nicht. Als Regel statt je Link - der
+     * Hintergrund steht erst am fertigen Feld fest (nicht editierbar = anderer Hintergrund) und wechselt mit dem Theme.
+     */
+    private fun hideCopyLinks() {
+        val kit = pane.editorKit as? javax.swing.text.html.HTMLEditorKit ?: return
+        val bg = pane.background ?: return
+        if (kit === copyHiddenKit && bg == copyHiddenBg) return
+        kit.styleSheet.addRule("a.copy { color: ${com.intellij.ui.ColorUtil.toHtmlColor(bg)}; text-decoration: none; }")
+        copyHiddenKit = kit; copyHiddenBg = bg
+    }
+    private var copyHiddenKit: javax.swing.text.html.HTMLEditorKit? = null
+    private var copyHiddenBg: java.awt.Color? = null
+
+    /**
+     * Bereiche der Kopier-Links nach dem Zeichnen: ein Codeblock samt seinem Link darüber, eine Nachricht vom Anfang des
+     * Eintrags (Sprungmarke "e<n>") bis zu „Copy message“.
+     */
+    private fun scanCopyAreas() {
+        copyShown = null
+        val doc = pane.document as? javax.swing.text.html.HTMLDocument ?: run { copyAreas = emptyList(); return }
+        val names = HashMap<String, Int>()
+        val links = mutableListOf<Triple<String, Int, Int>>()
+        val it = doc.getIterator(javax.swing.text.html.HTML.Tag.A)
+        while (it.isValid) {
+            val a = it.attributes
+            (a?.getAttribute(javax.swing.text.html.HTML.Attribute.NAME) as? String)?.let { n -> names[n] = it.startOffset }
+            (a?.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String)?.takeIf { h -> h.startsWith(COPY_LINK) }
+                ?.let { h -> links += Triple(h.removePrefix(COPY_LINK), it.startOffset, it.endOffset) }
+            it.next()
+        }
+        val pres = mutableListOf<IntRange>()
+        fun walk(e: javax.swing.text.Element) {
+            if (e.name == "pre") pres += e.startOffset until e.endOffset
+            else for (i in 0 until e.elementCount) walk(e.getElement(i))
+        }
+        walk(doc.defaultRootElement)
+        copyAreas = links.map { (id, start, end) ->
+            if (id.startsWith("m")) CopyArea(names["e" + id.removePrefix("m")] ?: start, end, start, end)
+            else CopyArea(start, pres.firstOrNull { p -> p.first >= end }?.let { p -> p.last + 1 } ?: end, start, end)
+        }
+        updateCopyHover(copyMouse)
+    }
+
+    /** Nur den Kopier-Link des innersten Bereichs unter der Maus zeigen (im Codeblock dessen „Copy“, nicht „Copy message“). */
+    private fun updateCopyHover(p: java.awt.Point?) {
+        copyMouse = p
+        val pos = p?.let { runCatching { pane.viewToModel2D(it) }.getOrDefault(-1) }?.takeIf { it >= 0 }
+        val area = pos?.let { o -> copyAreas.filter { o in it.from..it.to }.minByOrNull { it.to - it.from } }
+        if (area === copyShown) return
+        copyShown?.let { paintCopy(it, visible = false) }
+        area?.let { paintCopy(it, visible = true) }
+        copyShown = area
+    }
+
+    /** Farbe des Links direkt am Text setzen - geht dem CSS von a.copy vor (headless mit JDK 21 geprüft, 2026-11-29). */
+    private fun paintCopy(a: CopyArea, visible: Boolean) {
+        val doc = pane.document as? javax.swing.text.html.HTMLDocument ?: return
+        if (a.end > doc.length) return
+        val set = javax.swing.text.SimpleAttributeSet()
+        val color = if (visible) UIUtil.getContextHelpForeground() else pane.background
+        doc.styleSheet.addCSSAttribute(set, javax.swing.text.html.CSS.Attribute.COLOR, com.intellij.ui.ColorUtil.toHtmlColor(color))
+        doc.setCharacterAttributes(a.start, a.end - a.start, set, false)
     }
     /** Wartende Handoff-Karten (Befehle, Fragen, Reviews) am Ende des Verlaufs, damit man hier antworten kann. */
     private val cards: HandoffPanel = HandoffPanel(project, compact = true, sessionOf = { file.currentSession(project) }, onNewCard = { SwingUtilities.invokeLater { if (scroll.isShowing) scrollToEnd() else endOnShow = true } }).apply { border = JBUI.Borders.empty(0, JBUI.scale(24) - 8, JBUI.scale(12), JBUI.scale(24) - 8) }
@@ -2469,7 +2548,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         html.append("</body></html>")
         val value = bar.value
         renderingNow = true
+        hideCopyLinks()
         pane.text = html.toString()
+        scanCopyAreas()
         if (search.isVisible) highlight(scrollTo = false)
         if (atEnd) scrollToEnd() else SwingUtilities.invokeLater { bar.value = value }
         // Erst nach dem Layout des neuen Inhalts wieder auf fremde Höhenänderungen achten.

@@ -387,6 +387,7 @@ in a terminal tab in the background and opens the session in an editor tab:
 - While Claude works: **Interrupt (Esc)**. When Claude asks for a permission: **Yes**, **Yes, Don't Ask Again** and
   **No** (the keys 1, 2 and Esc in the terminal). **Show Terminal** brings up the terminal tab for anything else.
 - **Copy** at a code block copies its code, **Copy message** below a message copies the whole message as Markdown.
+  Both show while the mouse is over the code block or the message, only the one for the block under the mouse.
 - The globe next to the microphone runs `/remote-control`: control the session from your phone or claude.ai/code. While
   Remote Control is on, the globe is filled blue; clicking it then opens Claude Code's dialog in the terminal (QR code,
   **Disconnect this session**). Connecting needs no answer, so the terminal stays hidden.

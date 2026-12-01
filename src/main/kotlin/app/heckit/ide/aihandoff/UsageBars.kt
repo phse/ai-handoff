@@ -16,15 +16,19 @@ object UsageBars {
 
     fun color(pct: Double): Color = when { pct >= 85 -> red; pct >= 60 -> amber; else -> green }
 
-    /** Balken als HTML-Tabelle (Swing-HTML kennt kein CSS für Breiten in %, aber td width und bgcolor). */
-    fun html(pct: Double, width: Int = 120): String {
-        val w = JBUI.scale(width)
-        val filled = (w * pct.coerceIn(0.0, 100.0) / 100).toInt()
-        val track = ColorUtil.toHtmlColor(ColorUtil.mix(UIUtil.getToolTipBackground(), UIUtil.getContextHelpForeground(), 0.3))
-        val cell = { c: String, n: Int -> "<td bgcolor=\"$c\" width=\"$n\" style=\"font-size:4px\">&nbsp;</td>" }
-        return "<table cellspacing=\"0\" cellpadding=\"0\" border=\"0\"><tr>" +
-            (if (filled > 0) cell(ColorUtil.toHtmlColor(color(pct)), filled) else "") +
-            (if (w - filled > 0) cell(track, w - filled) else "") + "</tr></table>"
+    /**
+     * Balken für HTML (Tooltip der Kopfzeile) aus dem Zeichen „▬“ in zwei Farben. Die Tabelle mit td width/bgcolor bis
+     * 1.13.0 schrumpfte im Tooltip der IDE (JBHtmlPane) auf einen Strich von 2 px (Screenshot 2026-11-29), in schlichtem
+     * Swing-HTML aber nicht - Text dagegen kann nicht schrumpfen und sieht in beiden gleich aus (headless geprüft).
+     * Ab 1 % mindestens ein farbiges Stück, damit Verbrauch sichtbar ist. Schrift fest "SansSerif" (logische Java-Schrift,
+     * auf jedem System da): Wie dick „▬“ ist, hängt an der Schrift - in einer Serifenschrift nur ein Strich.
+     */
+    fun html(pct: Double, segments: Int = 15): String {
+        val p = pct.coerceIn(0.0, 100.0)
+        val filled = Math.round(segments * p / 100).toInt().let { if (p > 0) it.coerceAtLeast(1) else it }
+        val track = ColorUtil.toHtmlColor(ColorUtil.mix(UIUtil.getToolTipBackground(), UIUtil.getContextHelpForeground(), 0.4))
+        return "<nobr><font face=\"SansSerif\" color=\"${ColorUtil.toHtmlColor(color(pct))}\">" + "▬".repeat(filled) + "</font>" +
+            "<font face=\"SansSerif\" color=\"$track\">" + "▬".repeat(segments - filled) + "</font></nobr>"
     }
 
     /** "in 2 h 10 min" bis zum Zurücksetzen. */
