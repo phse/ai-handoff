@@ -73,6 +73,16 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.14.0</h3>
+            <ul>
+              <li>Session tab: prompts wait while Claude Code asks whether you trust the folder; the tab shows the question
+                  and sends them after "Yes, I trust this folder".</li>
+              <li>Prompt history: Up/Down in the input (first/last line) brings back earlier prompts.</li>
+              <li>Links in card texts open (files, web pages, settings, actions).</li>
+              <li>Copy links in the conversation appear only under the mouse.</li>
+              <li>Fix: a file path with "%" froze the session tab (no status, limits or new messages).</li>
+              <li>Fix: usage bars in the header tooltip shrank to a thin line.</li>
+            </ul>
             <h3>1.13.0</h3>
             <ul>
               <li><b>Files</b> in the session tab (also for opened .jsonl logs): a sidebar with every file of the session as a
