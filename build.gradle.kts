@@ -79,6 +79,14 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.15.0</h3>
+            <ul>
+              <li>Command sequences: <b>Skip…</b> next to a step leaves it out, with an optional reason for Claude ("already ran
+                  it myself"); <b>Undo</b> takes it back. The finished card lists the steps that did not run, each with Copy.</li>
+              <li>Session tab: card results (commands, questions, reviews …) show as a compact block "▸ Card h1 · …" that
+                  expands to the full result, instead of a prompt bubble with the whole output.</li>
+              <li>Fix: results of MCP tools (e.g. Handoff's own) were missing in the session tab ("no result yet").</li>
+            </ul>
             <h3>1.14.0</h3>
             <ul>
               <li>Session tab: prompts wait while Claude Code asks whether you trust the folder; the tab shows the question
