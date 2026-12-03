@@ -30,7 +30,7 @@ object CommandRunner {
     /** Nächsten offenen Schritt eines Ablaufs ausführen; mit [all] danach die übrigen, bis einer fehlschlägt. */
     fun runSteps(project: Project, p: Proposal, all: Boolean) {
         val service = HandoffService.getInstance(project)
-        val i = p.steps.indexOfFirst { it.exitCode == null }
+        val i = p.steps.indexOfFirst { !it.settled }
         if (i < 0 || p.steps.any { it.running }) return
         val step = p.steps[i]
         exec(project, step.command, p.workingDir, "Handoff ${i + 1}/${p.steps.size}: " + step.command.take(40), step.output,
@@ -39,7 +39,8 @@ object CommandRunner {
                 step.running = false
                 step.exitCode = code
                 when {
-                    code != 0 || i == p.steps.lastIndex -> {
+                    // Übersprungene Schritte zählen als erledigt: Ende, wenn danach keiner mehr offen ist.
+                    code != 0 || p.steps.none { !it.settled } -> {
                         p.exitCode = code; p.state = Proposal.State.FINISHED; p.done.complete(Unit); service.fireChanged()
                     }
                     // Das Run-Fenster braucht den EDT; das Prozessende kommt aus einem Hintergrund-Thread.

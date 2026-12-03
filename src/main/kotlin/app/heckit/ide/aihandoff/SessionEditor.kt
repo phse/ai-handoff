@@ -664,7 +664,9 @@ object SessionLinks {
 class TranscriptEntry(val kind: Kind, val text: String, val path: String? = null, val line: Int? = null) {
     /** TOOL: erste Zeile der Fehlermeldung, wenn der Aufruf fehlschlug (`tool_result` mit `is_error`). */
     @Volatile var error: String? = null
-    /** USER: Zeitpunkt (ms) aus dem Protokoll. */
+    /** CARD: Kennung der Karte (h12); [text] ist die Kurzfassung, [output] das ganze Ergebnis. */
+    @Volatile var card: String? = null
+    /** USER, CARD: Zeitpunkt (ms) aus dem Protokoll. */
     @Volatile var time: Long? = null
     /** USER: Kennung der Nutzer-Nachricht im Protokoll (nur echte Prompts, nicht eingereihte) - Ziel für „Rewind“. */
     @Volatile var uuid: String? = null
@@ -678,7 +680,7 @@ class TranscriptEntry(val kind: Kind, val text: String, val path: String? = null
      * INFO: graue Statuszeile (Dauer, Away-Summary); DIVIDER: Trennlinie (Compact); FILE: Datei, die die IDE oder der Nutzer
      * mitgeschickt hat - [path]/[line] als Link.
      */
-    enum class Kind { USER, ASSISTANT, TOOL, NOTE, SUMMARY, INFO, DIVIDER, FILE, IMAGE }
+    enum class Kind { USER, ASSISTANT, TOOL, NOTE, SUMMARY, INFO, DIVIDER, FILE, IMAGE, CARD }
 }
 
 /**
@@ -717,6 +719,8 @@ class Transcript(val path: String) {
     val background = linkedMapOf<String, String>()
     private val toolLines = HashMap<String, String>()
     private val toolEntries = HashMap<String, TranscriptEntry>()
+    /** tool_use-Id eines handoff_wait_for_result → Kennung der Karte (h12). */
+    private val waits = HashMap<String, String>()
     /**
      * Für „Rewind“: Einträge in Dateireihenfolge, ihre Eltern und welche davon Nachrichten (user/assistant) sind. Nach einem
      * Rewind setzt Claude Code die Unterhaltung an einer früheren Nachricht fort - die verworfenen Einträge bleiben in der
@@ -740,7 +744,7 @@ class Transcript(val path: String) {
         val gone = order.subList(i + 1, order.size).toList()
         Rewinds.add(File(path).nameWithoutExtension, gone)
         discarded += gone
-        offset = 0; entries.clear(); background.clear(); toolLines.clear(); toolEntries.clear(); order.clear(); parents.clear(); messages.clear()
+        offset = 0; entries.clear(); background.clear(); toolLines.clear(); toolEntries.clear(); waits.clear(); order.clear(); parents.clear(); messages.clear()
     }
 
     /** Neue Zeilen einlesen; true, wenn sich etwas geändert hat. */
@@ -748,7 +752,7 @@ class Transcript(val path: String) {
         val file = File(path)
         if (!file.isFile) return false
         val length = file.length()
-        if (length < offset) { offset = 0; remote = false; entries.clear(); background.clear(); toolLines.clear(); toolEntries.clear(); order.clear(); parents.clear(); messages.clear() }
+        if (length < offset) { offset = 0; remote = false; entries.clear(); background.clear(); toolLines.clear(); toolEntries.clear(); waits.clear(); order.clear(); parents.clear(); messages.clear() }
         if (length == offset) return false
         val bytes = RandomAccessFile(file, "r").use { raf ->
             raf.seek(offset)
@@ -820,11 +824,11 @@ class Transcript(val path: String) {
             "user" -> {
                 val content = o.getAsJsonObject("message")?.get("content") ?: return
                 trackBackground(o, content)
-                results(content)
+                results(content, time(o))
                 val text = texts(content).joinToString("\n").trim()
                 // Zusammenfassung nach /compact: steht als Nutzer-Nachricht im Protokoll, wird eingeklappt gezeigt.
                 if (o.get("isCompactSummary")?.asBoolean == true) { if (text.isNotEmpty()) entries += TranscriptEntry(TranscriptEntry.Kind.SUMMARY, text); return }
-                userText(text)?.let { it.time = time(o); if (it.kind == TranscriptEntry.Kind.USER) it.uuid = uuid; entries += it }
+                userText(text)?.let { it.time = time(o); if (it.kind == TranscriptEntry.Kind.USER || it.kind == TranscriptEntry.Kind.CARD) it.uuid = uuid; entries += it }
                 images(content)
             }
             "assistant" -> {
@@ -836,6 +840,9 @@ class Transcript(val path: String) {
                         "tool_use" -> {
                             val line = toolLine(c.str("name").orEmpty(), c.getAsJsonObject("input"))
                             c.str("id")?.let { toolLines[it] = line }
+                            if (c.str("name").orEmpty().endsWith("handoff_wait_for_result")) c.str("id")?.let { tid ->
+                                c.getAsJsonObject("input")?.str("id")?.let { waits[tid] = it }
+                            }
                             if (c.str("name") == "TaskStop") c.getAsJsonObject("input")?.let { i -> (i.str("task_id") ?: i.str("shell_id"))?.let { background.remove(it) } }
                             entries += TranscriptEntry(TranscriptEntry.Kind.TOOL, line).also { e ->
                                 e.detail = toolDetail(c.getAsJsonObject("input"))
@@ -850,7 +857,9 @@ class Transcript(val path: String) {
     }
 
     private fun trackBackground(o: JsonObject, content: JsonElement) {
-        o.getAsJsonObject("toolUseResult")?.str("backgroundTaskId")?.let { task ->
+        // toolUseResult ist bei MCP-Werkzeugen ein Array: getAsJsonObject warf dann, und die ganze Zeile fiel weg - samt den
+        // Ergebnissen der Tool-Schritte (Aufklappen zeigte "(no result yet)") und dem Kartenblock (2026-12-03).
+        o.get("toolUseResult")?.takeIf { it.isJsonObject }?.asJsonObject?.str("backgroundTaskId")?.let { task ->
             val toolId = content.takeIf { it.isJsonArray }?.asJsonArray?.firstNotNullOfOrNull { it.takeIf { e -> e.isJsonObject }?.asJsonObject?.str("tool_use_id") }
             background[task] = toolId?.let { toolLines[it] } ?: "Background task"
         }
@@ -861,7 +870,7 @@ class Transcript(val path: String) {
      * Ergebnisse der Werkzeugaufrufe: zum Aufklappen an die Zeile des Aufrufs; schlug er fehl, bekommt die Zeile die erste
      * Zeile der Fehlermeldung.
      */
-    private fun results(content: JsonElement) {
+    private fun results(content: JsonElement, at: Long?) {
         if (!content.isJsonArray) return
         content.asJsonArray.forEach { item ->
             val c = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
@@ -869,6 +878,11 @@ class Transcript(val path: String) {
             val entry = c.str("tool_use_id")?.let { toolEntries[it] } ?: return@forEach
             val text = c.get("content")?.let { texts(it).joinToString("\n") }.orEmpty()
             entry.output = clip(text.trimEnd())
+            // Ergebnis einer Karte, auf das Claude gewartet hat: derselbe Block wie bei einem späten Ergebnis, damit jede
+            // Aktion an einer Karte im Verlauf steht - nicht nur eingeklappt in den Tool-Schritten (2026-12-03).
+            val card = c.str("tool_use_id")?.let { waits[it] }
+            if (card != null && c.get("is_error")?.asBoolean != true && !text.startsWith("pending") && !text.startsWith("running"))
+                entries += cardEntry(card, text.trim()).also { it.time = at }
             if (c.get("is_error")?.asBoolean != true) return@forEach
             entry.error = text.replace(Regex("</?tool_use_error>"), "").lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
                 ?.let { StringUtil.shortenTextWithEllipsis(it, 160, 0) } ?: "failed"
@@ -935,6 +949,19 @@ class Transcript(val path: String) {
     private companion object {
         val IMAGE_DIR = File(System.getProperty("java.io.tmpdir"), "handoff-images")
         val TASK_DONE = Regex("<task-notification>\\s*<task-id>([^<]+)</task-id>")
+        private val CARD_RESULT = Regex("^Result of (h\\d+), which you handed over earlier through Handoff[^\n]*\n?")
+
+        /** Kurzfassung: erste Zeile des Ergebnisses ("finished with exit code 0."), bei Befehlen dazu der Befehl. */
+        fun cardEntry(id: String, result: String): TranscriptEntry {
+            val lines = result.lines().map { it.trim() }
+            // "finished: 2 steps succeeded, 1 skipped by the user (not run, see the reasons below)." → ohne Klammer am Ende.
+            val head = lines.firstOrNull { it.isNotEmpty() }?.removeSuffix(".")?.replace(Regex("\\s*\\([^)]*\\)$"), "") ?: "result"
+            val cmd = lines.firstOrNull { it.startsWith("Command run:") }?.removePrefix("Command run:")?.trim()
+                ?.let { c -> if (c.length > 70) "…" + c.takeLast(69) else c }
+            val summary = (if (cmd != null) "$cmd — $head" else head).let { if (it.length > 140) it.take(139) + "…" else it }
+            return TranscriptEntry(TranscriptEntry.Kind.CARD, summary).also { it.card = id; it.output = result }
+        }
+
         private val FROM_IDE = Regex("(?s)The user sent this follow-up prompt from the IDE \\(Handoff tool window\\):\\s*(.*?)\\s*(?:</system-reminder>|$)")
     }
 
@@ -968,6 +995,9 @@ class Transcript(val path: String) {
         // "Stop hook blocking error from command "Stop": The user sent …" in einem <system-reminder>. Ohne diesen Zweig fehlte
         // die Sprechblase im Verlauf und blieb als "Running…" unten kleben, obwohl Claude längst geantwortet hatte (2026-11-19).
         FROM_IDE.find(text)?.let { m -> return m.groupValues[1].trim().takeIf { it.isNotEmpty() }?.let { TranscriptEntry(TranscriptEntry.Kind.USER, it) } }
+        // Spätes Ergebnis einer Handoff-Karte ("Result of h1, which you handed over …"): kein getippter Prompt, sondern eine
+        // Aktion an einer Karte - als eigener, eingeklappter Block statt als Sprechblase mit der ganzen Ausgabe (2026-12-03).
+        CARD_RESULT.find(text)?.let { m -> return cardEntry(m.groupValues[1], text.substring(m.range.last + 1).trim()) }
         if (text.startsWith("<")) return null
         return TranscriptEntry(TranscriptEntry.Kind.USER, text)
     }
@@ -1050,6 +1080,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             kit.styleSheet.addRule("td, th { padding: 3px ${JBUI.scale(8)}px 3px 0; text-align: left; vertical-align: top; }")
             kit.styleSheet.addRule(".user { padding: ${JBUI.scale(6)}px ${JBUI.scale(10)}px; margin-top: ${JBUI.scale(14)}px; margin-bottom: ${JBUI.scale(3)}px; }")
             kit.styleSheet.addRule(".tool { color: $grey; margin-top: 2px; margin-bottom: 2px; }")
+            kit.styleSheet.addRule(".card { color: $grey; margin-top: ${JBUI.scale(14)}px; margin-bottom: ${JBUI.scale(3)}px; padding: 2px 0 2px ${JBUI.scale(8)}px; border-left: ${JBUI.scale(3)}px solid $userBg; }")
             kit.styleSheet.addRule(".note { color: $grey; }")
             kit.styleSheet.addRule(".error { color: ${com.intellij.ui.ColorUtil.toHtmlColor(JBColor.namedColor("Label.errorForeground", JBColor(0xC7222D, 0xE55765)))}; }")
             kit.styleSheet.addRule(".summary { color: $grey; margin-left: 14px; }")
@@ -1170,7 +1201,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         while (it.isValid) {
             val a = it.attributes
             (a?.getAttribute(javax.swing.text.html.HTML.Attribute.NAME) as? String)?.let { n -> names[n] = it.startOffset }
-            (a?.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String)?.takeIf { h -> h.startsWith(COPY_LINK) }
+            (a?.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String)?.takeIf { h -> h.startsWith(COPY_LINK) && !h.startsWith(COPY_LINK + "k") } // k…: immer sichtbar (Karten-Block)
                 ?.let { h -> links += Triple(h.removePrefix(COPY_LINK), it.startOffset, it.endOffset) }
             it.next()
         }
@@ -2354,6 +2385,30 @@ private class SessionEditor(private val project: Project, private val file: Sess
         html.append("<pre class=\"note\">").append(StringUtil.escapeXmlEntities(e.output?.ifBlank { "(no output)" } ?: "(no result yet)")).append("</pre>")
     }
 
+    /**
+     * Spätes Ergebnis einer Karte: eigene Zeile mit Rand links statt Sprechblase - „Card h1“, Kurzfassung als Link zum
+     * Aufklappen der ganzen Ausgabe, Uhrzeit rechts.
+     */
+    private fun cardHtml(html: StringBuilder, e: TranscriptEntry, key: Int) {
+        val open = key in openTools
+        // Wie „▸ 2 steps“: Pfeil und Bezeichnung sind der Link zum Aufklappen, die Kurzfassung grau dahinter. Die Sprungmarke
+        // sitzt auf diesem Link (name + href): Ein leerer <a name> machte eine Leerzeile, und anchorAt fand bei einem Block mit
+        // ↶ keinen Text und setzte ihn vor die Tabelle (2026-12-03).
+        html.append("<div class=\"card\"><table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr><td valign=\"top\">")
+            .append("<a name=\"e$key\" href=\"$TOOL_LINK$key\">").append(if (open) "▾" else "▸").append(" Card ").append(StringUtil.escapeXmlEntities(e.card.orEmpty())).append("</a> · ")
+            .append(StringUtil.escapeXmlEntities(e.text))
+        val back = e.uuid?.takeIf { file.tab != null && !file.logOnly }?.let { "<a href=\"$REWIND_LINK$it\">↶</a>&nbsp;&nbsp;" }.orEmpty()
+        html.append("</td><td class=\"time\" align=\"right\" valign=\"top\" nowrap>").append(back).append(timeHtml(e.time)).append("</td></tr></table>")
+        // Nicht gelaufene Schritte eines Ablaufs (übersprungen oder nach einem Fehler) je eine Zeile zum Kopieren.
+        e.output.orEmpty().lines().mapNotNull { NOT_RUN.matchEntire(it.trim())?.groupValues }.forEachIndexed { n, g ->
+            copyTexts["k$key-$n"] = g[2]
+            html.append("<div>Not run: step ").append(g[1]).append(" <code>").append(StringUtil.escapeXmlEntities(g[2]))
+                .append("</code> · <a href=\"$COPY_LINK" + "k$key-$n\">⧉ Copy</a></div>")
+        }
+        if (open) html.append("<pre class=\"note\">").append(StringUtil.escapeXmlEntities(e.output.orEmpty().ifBlank { "(no output)" })).append("</pre>")
+        html.append("</div>")
+    }
+
     /** Uhrzeit am Prompt, bei älteren Tagen mit Datum; im Screenshot-Modus nicht (verrät Arbeitszeiten). */
     private fun timeHtml(t: Long?): String {
         if (t == null || System.getProperty("handoff.screenshots") != null) return ""
@@ -2393,6 +2448,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 html.append(copyLink("m$key", "Copy message"))
             }
             TranscriptEntry.Kind.TOOL -> toolHtml(html, e, key)
+            TranscriptEntry.Kind.CARD -> cardHtml(html, e, key)
             TranscriptEntry.Kind.IMAGE -> {
                 val src = File(e.path ?: return).toURI().toString()
                 html.append("<div class=\"tool\"><a href=\"").append(StringUtil.escapeXmlEntities(e.path)).append("\"><img src=\"")
@@ -2512,7 +2568,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             try {
                 appendEntry(html, e, offset + i - 1)
                 // Sprungmarke für die Dateiliste: in das erste Element des Eintrags (ein leeres <a> davor machte eine Leerzeile).
-                if (html.length > mark) anchorAt(html, mark)?.let { html.insert(it, "<a name=\"e${offset + i - 1}\"></a>") }
+                if (html.length > mark && html.indexOf("name=\"e${offset + i - 1}\"", mark) < 0) anchorAt(html, mark)?.let { html.insert(it, "<a name=\"e${offset + i - 1}\"></a>") }
             } catch (ex: Exception) {
                 if (ex is com.intellij.openapi.progress.ProcessCanceledException) throw ex
                 logger<SessionEditor>().warn("Handoff: entry failed to render", ex)
@@ -3029,6 +3085,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         private const val MAX_ENTRIES = 300
         private const val STEPS_LINK = "handoff-steps:"
         private const val TOOL_LINK = "handoff-tool:"
+        /** Zeile eines Ablauf-Ergebnisses für einen nicht gelaufenen Schritt, Gruppe 1 = Befehl. */
+        private val NOT_RUN = Regex("^Step (\\d+) \\((?:SKIPPED|not run).*?\\): (.+)$")
         private const val FILES_KEY = "handoff.files.open"
         private const val MORE_LINK = "handoff-more"
         private const val PROMPT_LINK = "handoff-prompt:"

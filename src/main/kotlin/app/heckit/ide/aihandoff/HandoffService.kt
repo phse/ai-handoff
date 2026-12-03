@@ -14,7 +14,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class Step(@Volatile var command: String) {
     @Volatile var exitCode: Int? = null
     @Volatile var running = false
+    /** Vom Nutzer übersprungen, mit Begründung ("" ohne). Zählt als erledigt; Claude bekommt die Begründung. */
+    @Volatile var skipped: String? = null
     val output = StringBuffer()
+    /** Gelaufen oder übersprungen. */
+    val settled get() = exitCode != null || skipped != null
 
     fun outputTail(maxLines: Int): String {
         val lines = output.toString().trimEnd().lines()
@@ -126,6 +130,7 @@ class Proposal(
     fun stepsText(): String = steps.mapIndexed { i, s ->
         val code = s.exitCode
         when {
+            s.skipped != null -> "Step ${i + 1} (SKIPPED by the user, not run" + s.skipped!!.takeIf { it.isNotBlank() }?.let { "; reason: $it" }.orEmpty() + "): ${s.command}"
             code == null -> "Step ${i + 1} (not run): ${s.command}"
             else -> "Step ${i + 1} (exit $code): ${s.command}" +
                 s.outputTail(if (code == 0) 15 else 60).takeIf { it.isNotBlank() }?.let { "\n" + it.prependIndent("  ") }.orEmpty()
@@ -156,8 +161,8 @@ class Proposal(
     /** Ergebnis für Claude, wie handoff_wait_for_result es liefert. */
     fun resultText(): String {
         return when (state) {
-            Proposal.State.PENDING if steps.any { it.exitCode != null } ->
-                "pending: ${steps.count { it.exitCode != null }} of ${steps.size} steps done, the user has not started the next one yet."
+            Proposal.State.PENDING if steps.any { it.settled } ->
+                "pending: ${steps.count { it.settled }} of ${steps.size} steps done or skipped, the user has not started the next one yet."
             // Hinweis gleich im Ergebnis: Claude beendete sonst nach einem "pending" die Runde, und die Antwort kam nur noch als
             // nachgereichtes "Result of hN" (2026-11-26). Eigene Regeln in der CLAUDE.md gehen vor.
             Proposal.State.PENDING -> "pending: the user has not acted yet. Call handoff_wait_for_result again and keep waiting " +
@@ -169,10 +174,12 @@ class Proposal(
             Proposal.State.RUNNING -> "running: the command is still running.\nOutput so far:\n${outputTail(20)}"
             Proposal.State.DISMISSED -> "dismissed by the user." + (note?.let { " Note: $it" } ?: "") +
                 (marksText().takeIf { it.isNotEmpty() }?.let { "\n$it" } ?: "") +
-                (if (steps.any { it.exitCode != null }) "\nSteps run before:\n" + stepsText() else "")
+                (if (steps.any { it.settled }) "\nSteps run or skipped before:\n" + stepsText() else "")
             Proposal.State.FINISHED if steps.isNotEmpty() -> buildString {
                 val failed = steps.indexOfFirst { (it.exitCode ?: 0) != 0 }
-                if (failed < 0) append("finished: all ${steps.size} steps succeeded.\n")
+                val skipped = steps.count { it.skipped != null }
+                if (failed < 0 && skipped == 0) append("finished: all ${steps.size} steps succeeded.\n")
+                else if (failed < 0) append("finished: ${steps.size - skipped} steps succeeded, $skipped skipped by the user (not run, see the reasons below).\n")
                 else append("failed at step ${failed + 1} of ${steps.size} (exit ${steps[failed].exitCode}); the steps after it were not run.\n")
                 append("Commands as actually run (the user may have edited them), exit code and output tail:\n")
                 append(stepsText())
@@ -403,6 +410,25 @@ class HandoffService(private val project: Project) {
     fun alreadyDelivered(text: String): Boolean = LATE_RESULT.find(text.trimStart())?.groupValues?.get(1)?.let { it in delivered } == true
 
     fun find(id: String): Proposal? = proposals.firstOrNull { it.id == id }
+
+    /**
+     * Schritt eines Ablaufs überspringen (Begründung optional, z. B. "schon selbst ausgeführt"). Ist danach keiner mehr offen
+     * und läuft keiner, ist der Ablauf fertig - Claude bekommt die übersprungenen Schritte samt Begründung.
+     */
+    fun skip(p: Proposal, step: Step, reason: String) {
+        if (step.settled || step.running || !(p.isPending || p.state == Proposal.State.RUNNING)) return
+        step.skipped = reason.trim()
+        if (p.steps.none { !it.settled || it.running }) {
+            p.exitCode = 0; p.state = Proposal.State.FINISHED; p.done.complete(Unit)
+        }
+        fireChanged()
+    }
+
+    fun unskip(p: Proposal, step: Step) {
+        if (p.state == Proposal.State.FINISHED || p.state == Proposal.State.DISMISSED) return
+        step.skipped = null
+        fireChanged()
+    }
 
     /** Karte ohne Ergebnis entfernen (die Frage wurde anderswo beantwortet, z. B. im Terminal). */
     fun drop(p: Proposal) {

@@ -133,6 +133,8 @@ object SessionMarkdown {
                     .append(e.path).append(")\n")
                 TranscriptEntry.Kind.SUMMARY -> append("\n<details><summary>Summary of the earlier conversation</summary>\n\n").append(e.text).append("\n\n</details>\n\n")
                 TranscriptEntry.Kind.IMAGE -> append("\n_[image]_\n\n")
+                TranscriptEntry.Kind.CARD -> append("\n<details><summary>Card ").append(e.card).append(": ").append(e.text)
+                    .append("</summary>\n\n```\n").append(e.output).append("\n```\n\n</details>\n\n")
             }
         }
     }

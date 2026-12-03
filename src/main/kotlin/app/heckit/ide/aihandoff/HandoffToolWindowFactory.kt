@@ -304,7 +304,7 @@ internal class HandoffPanel(private val project: Project, private val compact: B
 
     /** Schlüssel einer Karte: Ändert er sich, wird sie neu gebaut; sonst bleibt die Komponente samt Fokus und Diktat stehen. */
     private fun proposalKey(p: Proposal): Any = listOf("p", p.id, p.state, p.page, p.exitCode, p.note, p.chosen, p.selected,
-        p.steps.map { it.exitCode to it.running }, p.marks.mapValues { it.value.size }, p.shapes.keys.toSet(), p.lineNotes,
+        p.steps.map { Triple(it.exitCode, it.running, it.skipped) }, p.marks.mapValues { it.value.size }, p.shapes.keys.toSet(), p.lineNotes,
         p.checks.map { it.result to it.noteOpen })
 
     /**
@@ -1055,8 +1055,10 @@ internal class HandoffPanel(private val project: Project, private val compact: B
     private fun sequenceCard(p: Proposal): JPanel {
         val n = p.steps.size
         val failed = p.steps.indexOfFirst { (it.exitCode ?: 0) != 0 }
-        val next = p.steps.indexOfFirst { it.exitCode == null }
+        val next = p.steps.indexOfFirst { !it.settled }
         val pending = p.isPending
+        val skipped = p.steps.filter { it.skipped != null }
+        val canSkip = pending || p.state == Proposal.State.RUNNING
         val accent = when {
             p.state == Proposal.State.FINISHED && failed < 0 -> JBColor(0x5A9E6F, 0x5A9E6F)
             p.state == Proposal.State.FINISHED -> JBColor(0xC75450, 0xC75450)
@@ -1066,10 +1068,10 @@ internal class HandoffPanel(private val project: Project, private val compact: B
         val card = cardPanel(accent)
         val status = when (p.state) {
             Proposal.State.PENDING -> listOfNotNull(
-                if (next > 0) "$next of $n steps done" else "Waiting · $n steps", "risky".takeIf { p.risky }, "needs input".takeIf { p.interactive },
+                p.steps.count { it.settled }.let { d -> if (d > 0) "$d of $n steps done" else "Waiting · $n steps" }, "risky".takeIf { p.risky }, "needs input".takeIf { p.interactive },
             ).joinToString(" · ")
             Proposal.State.RUNNING -> "Running step ${p.steps.indexOfFirst { it.running } + 1} of $n" + if (p.interactive) " · type input in the Run window" else "…"
-            Proposal.State.FINISHED -> if (failed < 0) "Done · $n steps" else "Failed at step ${failed + 1} of $n (exit ${p.steps[failed].exitCode})"
+            Proposal.State.FINISHED -> if (failed < 0) "Done · $n steps" + (if (skipped.isNotEmpty()) ", ${skipped.size} skipped" else "") else "Failed at step ${failed + 1} of $n (exit ${p.steps[failed].exitCode})"
             Proposal.State.DISMISSED -> "Dismissed" + (p.note?.let { ": $it" } ?: "")
         }
         card.add(JPanel(BorderLayout()).apply {
@@ -1087,13 +1089,14 @@ internal class HandoffPanel(private val project: Project, private val compact: B
                 val code = s.exitCode
                 val icon = when {
                     s.running -> com.intellij.ui.AnimatedIcon.Default()
+                    s.skipped != null -> AllIcons.RunConfigurations.TestSkipped
                     code == null -> AllIcons.RunConfigurations.TestNotRan
                     code == 0 -> AllIcons.RunConfigurations.TestPassed
                     else -> AllIcons.RunConfigurations.TestFailed
                 }
                 val field = JBTextArea(s.command).apply {
                     font = JBUI.Fonts.create(java.awt.Font.MONOSPACED, UIUtil.getLabelFont().size)
-                    lineWrap = true; isEditable = pending && code == null
+                    lineWrap = true; isEditable = pending && !s.settled
                     border = JBUI.Borders.empty(4, 6)
                     background = JBColor.namedColor("Editor.background", UIUtil.getTextFieldBackground())
                 }
@@ -1103,10 +1106,15 @@ internal class HandoffPanel(private val project: Project, private val compact: B
                     add(JBLabel("${i + 1}", icon, JBLabel.LEFT).apply {
                         verticalAlignment = JBLabel.TOP; border = JBUI.Borders.emptyTop(4)
                         foreground = UIUtil.getContextHelpForeground()
-                        toolTipText = when { s.running -> "Running"; code == null -> "Not run yet"; code == 0 -> "Done"; else -> "Failed (exit $code)" }
+                        toolTipText = when { s.running -> "Running"; s.skipped != null -> "Skipped"; code == null -> "Not run yet"; code == 0 -> "Done"; else -> "Failed (exit $code)" }
                     }, BorderLayout.WEST)
                     add(field, BorderLayout.CENTER)
+                    // Überspringen je Schritt, mit optionaler Begründung für Claude (2026-12-03).
+                    if (canSkip && !s.running && code == null) add(skipLink(p, s, i), BorderLayout.EAST)
                 })
+                s.skipped?.let { why ->
+                    add(grey("Skipped" + why.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()).apply { border = JBUI.Borders.emptyLeft(JBUI.scale(28)) })
+                }
                 add(Box.createVerticalStrut(JBUI.scale(4)))
             }
             add(grey(p.workingDir.replace(System.getProperty("user.home"), "~")))
@@ -1124,12 +1132,13 @@ internal class HandoffPanel(private val project: Project, private val compact: B
             }
             all.primary()
             val one = JButton("Run Step ${next + 1}").apply {
+                isVisible = next >= 0
                 toolTipText = "Runs only the next step"
                 addActionListener { start(false) }
             }
             // Ausstehende Schritte mit && verbunden: Wie beim Ablauf stoppt die Shell beim ersten Fehler.
             val copy = copyButton("Copies the remaining steps, joined with &&, to run them yourself") {
-                p.steps.filter { it.exitCode == null }.joinToString(" && \\\n") { s ->
+                p.steps.filter { !it.settled }.joinToString(" && \\\n") { s ->
                     fields.firstOrNull { it.first === s }?.second?.text?.trim()?.takeIf { it.isNotEmpty() } ?: s.command
                 }
             }
@@ -1143,8 +1152,31 @@ internal class HandoffPanel(private val project: Project, private val compact: B
                 isOpaque = false
                 listOf(all, one, copy, dismiss).forEachIndexed { i, b -> if (i > 0) add(Box.createHorizontalStrut(JBUI.scale(6))); add(b) }
             }, BorderLayout.SOUTH)
+        } else if (p.state != Proposal.State.RUNNING) {
+            // Zusammenfassung am Ende: Was nicht lief (übersprungen oder nach einem Fehler), zum Selbst-Ausführen kopieren.
+            val notRun = p.steps.filter { it.exitCode == null }
+            if (notRun.isNotEmpty() && p.state == Proposal.State.FINISHED) card.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                isOpaque = false
+                add(JBLabel("Not run: steps " + notRun.joinToString(", ") { "${p.steps.indexOf(it) + 1}" }).apply {
+                    foreground = UIUtil.getContextHelpForeground(); border = JBUI.Borders.emptyRight(8)
+                })
+                add(copyButton("Copies the steps that did not run, joined with &&, to run them yourself") {
+                    notRun.joinToString(" && \\\n") { it.command }
+                })
+            }, BorderLayout.SOUTH)
         }
         return card
+    }
+
+    /** „Skip…“ an einem offenen Schritt; an einem übersprungenen „Undo“ (solange der Ablauf nicht fertig ist). */
+    private fun skipLink(p: Proposal, s: Step, i: Int): javax.swing.JComponent {
+        val link = if (s.skipped != null) com.intellij.ui.components.ActionLink("Undo") { service.unskip(p, s) }
+        else com.intellij.ui.components.ActionLink("Skip…") {
+            val why = Messages.showInputDialog(project, "Why skip step ${i + 1}? Optional, goes to Claude\n(e.g. \"already ran it myself\", \"assume it succeeds\"):",
+                "Skip Step ${i + 1}", null)
+            if (why != null) service.skip(p, s, why)
+        }
+        return link.apply { toolTipText = if (s.skipped != null) "Run this step again" else "Leave this step out; Claude learns that it did not run"; border = JBUI.Borders.emptyTop(4); verticalAlignment = JBLabel.TOP }
     }
 
     private fun card(p: Proposal): JPanel {

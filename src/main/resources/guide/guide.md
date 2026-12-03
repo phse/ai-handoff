@@ -128,8 +128,10 @@ instead of writing them into the chat.
 For steps that belong together (verify, tag, push, upload) Claude proposes one card with all commands. **Run All** runs
 them one after another, each in its own Run tab, and stops at the first one that fails; **Run Step n** runs only the
 next one; **Copy** puts the remaining steps on the clipboard, joined with `&&`. Each command can be edited until it has
-run. Claude gets exit code and output per step and sees which steps
-were not run. Each command runs in its own shell, so `cd` and variables do not carry over.
+run. **Skip…** next to a step leaves it out, with an optional reason for Claude ("already ran it myself", "assume it
+succeeds"); **Undo** takes it back while the sequence is open. When the card is done, it lists the steps that did not
+run (skipped or after a failure) with **Copy** to run them yourself. Claude gets exit code and output per step and sees
+which steps were skipped (with the reason) or not run. Each command runs in its own shell, so `cd` and variables do not carry over.
 
 **Tools:** `handoff_propose_sequence`, `handoff_wait_for_result`.
 
