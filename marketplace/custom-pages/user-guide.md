@@ -285,7 +285,10 @@ in a terminal tab in the background and opens the session in an editor tab:
   (e.g. `[on|off]`, also in your own skills), `/mcp` offers its actions and servers, `/help` the commands, `/cd` and
   `/add-dir` folders. The line below the field shows what a command expects. Commands and skills come from the
   session's working folder. Commands that open a dialog in the terminal (e.g. `/mcp`, `/config`) bring the terminal
-  to the front.
+  to the front. `/usage` and `/status` show a card at the end of the conversation instead: plan limits, context,
+  cost and prompt cache, or version, model, effort and folders of this session (from the status line data, see
+  **Show Plan Limits…** in *Usage tab and Handoff tools*). **Open in terminal** on the card shows Claude Code's own dialog with the rest (per-model limits,
+  account, MCP servers).
 - When Claude asks a question with options (Claude Code's own *AskUserQuestion*), it shows as a card at the end of the
   conversation (and in the Handoff tool window): pick, add your own answer, **Submit** - Claude gets the answer right away.
   **Answer in Terminal** lets Claude Code show its own dialog in the terminal instead. Works for sessions in a Handoff tab

@@ -79,6 +79,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.16.0</h3>
+            <ul>
+              <li>Session tab: <b>/usage</b> and <b>/status</b> show a card at the end of the conversation - plan limits,
+                  context, cost and prompt cache, or version, model, effort and folders of the session.
+                  <b>Open in terminal</b> shows Claude Code's own dialog with the rest.</li>
+              <li>Fix: links in the session tab did not open with a left click while Claude was working.</li>
+            </ul>
             <h3>1.15.0</h3>
             <ul>
               <li>Command sequences: <b>Skip…</b> next to a step leaves it out, with an optional reason for Claude ("already ran

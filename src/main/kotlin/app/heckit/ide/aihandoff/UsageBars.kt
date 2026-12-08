@@ -23,10 +23,11 @@ object UsageBars {
      * Ab 1 % mindestens ein farbiges Stück, damit Verbrauch sichtbar ist. Schrift fest "SansSerif" (logische Java-Schrift,
      * auf jedem System da): Wie dick „▬“ ist, hängt an der Schrift - in einer Serifenschrift nur ein Strich.
      */
-    fun html(pct: Double, segments: Int = 15): String {
+    fun html(pct: Double, segments: Int = 15, background: Color? = UIUtil.getToolTipBackground()): String {
         val p = pct.coerceIn(0.0, 100.0)
         val filled = Math.round(segments * p / 100).toInt().let { if (p > 0) it.coerceAtLeast(1) else it }
-        val track = ColorUtil.toHtmlColor(ColorUtil.mix(UIUtil.getToolTipBackground(), UIUtil.getContextHelpForeground(), 0.4))
+        // background = null: auf dem Hintergrund von Editor und Panels (Karte im Session-Reiter) statt im Tooltip.
+        val track = ColorUtil.toHtmlColor(ColorUtil.mix(background ?: UIUtil.getPanelBackground(), UIUtil.getContextHelpForeground(), 0.4))
         return "<nobr><font face=\"SansSerif\" color=\"${ColorUtil.toHtmlColor(color(pct))}\">" + "▬".repeat(filled) + "</font>" +
             "<font face=\"SansSerif\" color=\"$track\">" + "▬".repeat(segments - filled) + "</font></nobr>"
     }

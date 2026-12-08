@@ -1082,6 +1082,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             kit.styleSheet.addRule(".tool { color: $grey; margin-top: 2px; margin-bottom: 2px; }")
             kit.styleSheet.addRule(".card { color: $grey; margin-top: ${JBUI.scale(14)}px; margin-bottom: ${JBUI.scale(3)}px; padding: 2px 0 2px ${JBUI.scale(8)}px; border-left: ${JBUI.scale(3)}px solid $userBg; }")
             kit.styleSheet.addRule(".note { color: $grey; }")
+            kit.styleSheet.addRule(".local { margin-top: ${JBUI.scale(14)}px; margin-bottom: ${JBUI.scale(3)}px; padding: 2px 0 2px ${JBUI.scale(8)}px; border-left: ${JBUI.scale(3)}px solid $userBg; }")
             kit.styleSheet.addRule(".error { color: ${com.intellij.ui.ColorUtil.toHtmlColor(JBColor.namedColor("Label.errorForeground", JBColor(0xC7222D, 0xE55765)))}; }")
             kit.styleSheet.addRule(".summary { color: $grey; margin-left: 14px; }")
             kit.styleSheet.addRule(".divider { color: $grey; text-align: center; margin-top: 8px; margin-bottom: 8px; }")
@@ -1105,6 +1106,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 return@addHyperlinkListener
             }
             if (link.startsWith(REWIND_LINK)) { rewind(link.removePrefix(REWIND_LINK)); return@addHyperlinkListener }
+            if (link == LOCAL_CLOSE) { localCard = null; renderTranscript(force = false); return@addHyperlinkListener }
+            if (link.startsWith(LOCAL_TERM)) { localCard = null; renderTranscript(force = false); runCommand(link.removePrefix(LOCAL_TERM), card = false); return@addHyperlinkListener }
             if (link.startsWith(COPY_LINK)) {
                 copyTexts[link.removePrefix(COPY_LINK)]?.let { text ->
                     com.intellij.openapi.ide.CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(text))
@@ -1130,6 +1133,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         // Tooltips für Slash-Befehle und Datei-Links (Swing-HTML zeigt kein title-Attribut an).
         addMouseMotionListener(object : java.awt.event.MouseMotionAdapter() {
+            override fun mouseDragged(e: java.awt.event.MouseEvent) {
+                if (clickHref != null) clickDragged = true
+            }
             private var tipHref: String? = null
             private var tipText: String? = null
             override fun mouseMoved(e: java.awt.event.MouseEvent) {
@@ -1139,8 +1145,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
                     href?.startsWith(RUN_LINK) == true -> "Run now"
                     href?.startsWith(PROMPT_LINK) == true -> "Use as prompt"
                     href?.startsWith(REWIND_LINK) == true -> "Rewind to before this prompt…"
+                    href?.startsWith(LOCAL_TERM) == true -> "Open Claude Code's own dialog in the terminal"
                     href == null || href.startsWith(STEPS_LINK) || href.startsWith(TOOL_LINK) || href == MORE_LINK ||
-                        href.startsWith(COPY_LINK) -> null
+                        href.startsWith(COPY_LINK) || href == LOCAL_CLOSE -> null
                     // Datei-/Ordner-Links: Pfad zeigen; das Dateisystem nur abfragen, wenn sich der Link ändert.
                     else -> if (href == tipHref) tipText else SessionLinks.pathTip(project, href, baseDir()).also { tipHref = href; tipText = it }
                 }
@@ -1149,18 +1156,38 @@ private class SessionEditor(private val project: Project, private val file: Sess
         })
         // Rechtsklick auf einen Link: Aktionen je nach Ziel.
         addMouseListener(object : java.awt.event.MouseAdapter() {
-            override fun mousePressed(e: java.awt.event.MouseEvent) = popup(e)
-            override fun mouseReleased(e: java.awt.event.MouseEvent) = popup(e)
+            override fun mousePressed(e: java.awt.event.MouseEvent) {
+                if (javax.swing.SwingUtilities.isLeftMouseButton(e)) linkAt(e.point).let { href ->
+                    clickHref = href; clickRenders = 0; clickDragged = false
+                }
+                popup(e)
+            }
+            override fun mouseReleased(e: java.awt.event.MouseEvent) {
+                // Neu gezeichnet und nachgescrollt, während die Taste unten war: Der Link ist unter der Maus weggerutscht, Swing
+                // löst nichts aus - dann den beim Drücken getroffenen Link öffnen.
+                val pressed = clickHref
+                if (javax.swing.SwingUtilities.isLeftMouseButton(e) && pressed != null && !clickDragged && clickRenders > 0 && linkAt(e.point) == null)
+                    this@apply.fireHyperlinkUpdate(HyperlinkEvent(this@apply, HyperlinkEvent.EventType.ACTIVATED, null, pressed))
+                if (javax.swing.SwingUtilities.isLeftMouseButton(e)) clickHref = null
+                popup(e)
+            }
             override fun mouseExited(e: java.awt.event.MouseEvent) = updateCopyHover(null)
             private fun popup(e: java.awt.event.MouseEvent) {
                 if (!e.isPopupTrigger) return
-                val href = linkAt(e.point)?.takeUnless { it.startsWith(STEPS_LINK) || it.startsWith(TOOL_LINK) || it == MORE_LINK || it.startsWith(PROMPT_LINK) || it.startsWith(RUN_LINK) || it.startsWith(REWIND_LINK) } ?: return
+                val href = linkAt(e.point)?.takeUnless { it.startsWith(STEPS_LINK) || it.startsWith(TOOL_LINK) || it == MORE_LINK || it.startsWith(PROMPT_LINK) || it.startsWith(RUN_LINK) || it.startsWith(REWIND_LINK) || it.startsWith(LOCAL_LINK) } ?: return
                 com.intellij.openapi.actionSystem.ActionManager.getInstance()
                     .createActionPopupMenu("HandoffSession", SessionLinks.menu(project, href, baseDir())).component.show(this@apply, e.x, e.y)
                 e.consume()
             }
         })
     }
+
+    // Link beim Drücken der linken Taste und ob seitdem neu gezeichnet wurde: Während Claude arbeitet, kommt neuer Inhalt, die
+    // Ansicht scrollt ans Ende, und beim Loslassen lag die Maus nicht mehr auf dem Link (2026-12-04 per Log belegt:
+    // gedrückt auf dem Link, ein Neuzeichnen, Leiste +21 px, losgelassen ohne Link - nichts ging auf).
+    private var clickHref: String? = null
+    private var clickRenders = 0
+    private var clickDragged = false
 
     /** href des Links unter dem Mauszeiger. */
     private fun linkAt(p: java.awt.Point): String? {
@@ -1401,7 +1428,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val o = runCatching { JsonParser.parseString(file.readText()).asJsonObject }.getOrNull()
         // statusline.json hält nur die Session, die zuletzt ihre Statuszeile aktualisiert hat - darum je Session merken,
         // sonst fehlten Modell, Effort und Kontext im Tooltip, sobald eine andere Session gearbeitet hat.
-        o?.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString?.let { statusBySession[it] = o }
+        o?.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString?.let { sid ->
+            // Offene /usage- bzw. /status-Karte mit den neuen Werten dieser Session neu zeichnen.
+            if (localCard != null && sid == id && statusBySession[sid] != o) SwingUtilities.invokeLater { renderTranscript(force = false) }
+            statusBySession[sid] = o
+        }
         val mine = id?.let { statusBySession[it] }
         val parts = mutableListOf<String>()
         val tips = mutableListOf<String>()
@@ -1795,6 +1826,17 @@ private class SessionEditor(private val project: Project, private val file: Sess
         Dictation.toggle(::done)
     }
 
+    /** Offene Karte für `/usage` bzw. `/status` (ohne Schrägstrich) am Ende des Verlaufs; null = keine. */
+    private var localCard: String? = null
+
+    private fun showCard(cmd: String) {
+        localCard = cmd
+        limitsReadAt = 0
+        updateLimits(sessionId)
+        renderTranscript(force = true)
+        input.requestFocusInWindow()
+    }
+
     private fun askValue(cmd: String) {
         input.text = cmd.trim() + " "
         input.caretPosition = input.text.length
@@ -1875,7 +1917,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         return SlashArguments.opensDialog(cmd)
     }
 
-    private fun runCommand(cmd: String) {
+    private fun runCommand(cmd: String, card: Boolean = true) {
+        if (card) StatusCards.handles(cmd)?.let { showCard(it); return }
         if (SlashArguments.needsValue(cmd) != null) { askValue(cmd); return }
         if (holdForTrust("command")) return
         if (opensDialog(cmd)) file.tab?.let { t -> SwingUtilities.invokeLater { showDialogTerminal(t) } }
@@ -2144,6 +2187,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         // /model, /effort ohne Wert öffneten eine unsichtbare Auswahl im Terminal: stattdessen die Werteliste zeigen.
         if (SlashArguments.needsValue(shown) != null) { askValue(shown); return }
+        // /usage und /status: Karte im Reiter statt Dialog im Terminal (der schreibt nichts ins Protokoll).
+        StatusCards.handles(shown)?.let { PromptHistory.getInstance(project).add(shown); historyAt = -1; input.text = ""; showCard(it); return }
         if (resumeFromTab(shown)) return
         // Unsichtbare Zeichen (Unicode "Format": BOM, Zero-Width-Space/-Joiner, Word-Joiner, weiches Trennzeichen, LRM …) entfernt
         // Claude Code (2.1.332) selbst und schluckt dann das Enter: "Removed 6 invisible characters · review and press Enter to
@@ -2205,6 +2250,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             if (removed > 0) notice("Removed $removed invisible character${if (removed > 1) "s" else ""} (BOM, zero-width …) - Claude Code would not send them.", warn = true)
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
             if (!file.busy) startedIdle += text
+            localCard = null
             pending += text; if (now && tab != null && file.busy) sentNow += text; input.text = ""; attachments.clear(); renderTranscript(force = true)
             if (tab != null && opensDialog(text)) showDialogTerminal(tab)
         }
@@ -2596,6 +2642,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
             .append(if (p in startedIdle) (if (p.startsWith("/")) "<br><i>Running…</i></span></div>" else "<br><i>Sent - Claude is on it.</i></span></div>")
                 else if (p in sentNow) "<br><i>Sent now - Claude stops its current step and reads it right away.</i></span></div>"
                 else "<br><i>Queued - Claude reads it after its current step (Ctrl+Enter sends right away).</i></span></div>")
+        localCard?.let { cmd ->
+            html.append("<div class=\"local\"><b>/").append(cmd).append("</b> · <a href=\"").append(LOCAL_TERM).append('/').append(cmd)
+                .append("\">Open in terminal</a> · <a href=\"").append(LOCAL_CLOSE).append("\">Close</a>")
+                .append(StatusCards.html(cmd, sessionId?.let { statusBySession[it] }) { StatusCards.fileLink(it) }).append("</div>")
+        }
         // Eine Zeile für alle Hintergrund-Aufgaben: Anzahl und die zuletzt gestartete.
         backgroundTasks().takeIf { it.isNotEmpty() }?.let { tasks ->
             html.append("<div class=\"tool\">⧗ ").append(if (tasks.size == 1) "Running in the background" else "${tasks.size} tasks running in the background")
@@ -2604,6 +2655,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         html.append("</body></html>")
         val value = bar.value
         renderingNow = true
+        if (clickHref != null) clickRenders++
         hideCopyLinks()
         pane.text = html.toString()
         scanCopyAreas()
@@ -3093,6 +3145,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         private const val RUN_LINK = "handoff-run:"
         private const val REWIND_LINK = "handoff-rewind:"
         private const val COPY_LINK = "handoff-copy:"
+        private const val LOCAL_LINK = "handoff-local"
+        private const val LOCAL_CLOSE = "handoff-local-close"
+        private const val LOCAL_TERM = "handoff-local-term:"
         private val PRE = Regex("(<pre[^>]*>)(.*?)</pre>", RegexOption.DOT_MATCHES_ALL)
         private val SLASH = Regex("""/([\w:.-]+)(?=\s|$)""")
         private val PARAGRAPH = Regex("<p>(.*?)</p>", RegexOption.DOT_MATCHES_ALL)
