@@ -708,6 +708,9 @@ class Transcript(val path: String) {
     /** Remote Control verbunden - letzter `bridge-session`-Eintrag mit Kennung (leer = getrennt), siehe [TranscriptMeta.Info.remote]. */
     @Volatile var remote = false
         private set
+    /** Zahl der `bridge_status`-Zeilen ("/remote-control is active"), siehe [SessionEditor] beim Aufräumen vorgemerkter Prompts. */
+    @Volatile var bridgeStatus = 0
+        private set
     /** Letzter Werkzeugaufruf ungekürzt (Name und Befehl bzw. Datei) - zeigt bei einer Freigabe, worum es geht. */
     var lastTool: String? = null
         private set
@@ -811,6 +814,9 @@ class Transcript(val path: String) {
                         else -> {}
                     }
                 }
+                // /remote-control, während Claude arbeitet: Claude Code führt es sofort aus und schreibt nur diese Zeile, keinen
+                // Prompt - der Befehl blieb im Tab ewig "Queued" (2026-12-08).
+                "bridge_status" -> { bridgeStatus++; o.str("content")?.let { entries += TranscriptEntry(TranscriptEntry.Kind.INFO, "📱 $it") } }
                 "turn_duration" -> o.get("durationMs")?.asLong?.let { entries += TranscriptEntry(TranscriptEntry.Kind.INFO, "⏱ Worked for " + duration(it)) }
                 "compact_boundary" -> {
                     val m = o.getAsJsonObject("compactMetadata")
@@ -1056,6 +1062,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private val sentNow = mutableSetOf<String>()
     /** Abgeschickt, während Claude nichts tat - läuft also gleich, ist nicht vorgemerkt (z. B. /compact per ▶, 2026-11-18). */
     private val startedIdle = mutableSetOf<String>()
+    /** Zahl der `bridge_status`-Zeilen, als /remote-control abgeschickt wurde - kommt eine neue, ist es gelaufen. */
+    private var bridgeBase = 0
     /** Vorschlag von Claude Code für den nächsten Prompt (grau im leeren Feld, Tab übernimmt ihn). */
     // Hier oben deklariert: renderTranscript (und damit applyEmptyText) läuft schon im init (2026-11-18).
     private var suggestion: String? = null
@@ -1917,6 +1925,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         return SlashArguments.opensDialog(cmd)
     }
 
+    private fun isRemoteControl(cmd: String) = cmd.trim() == "/remote-control" || cmd.trim() == "/rc"
+
     private fun runCommand(cmd: String, card: Boolean = true) {
         if (card) StatusCards.handles(cmd)?.let { showCard(it); return }
         if (SlashArguments.needsValue(cmd) != null) { askValue(cmd); return }
@@ -1928,6 +1938,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             // eine Weile braucht) wie kaputt und wurde mehrfach geklickt (2026-11-17).
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
             if (!file.busy) startedIdle += cmd
+            if (isRemoteControl(cmd)) bridgeBase = transcript?.bridgeStatus ?: 0
             pending += cmd; renderTranscript(force = true)
             input.requestFocusInWindow()
         }
@@ -2250,6 +2261,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             if (removed > 0) notice("Removed $removed invisible character${if (removed > 1) "s" else ""} (BOM, zero-width …) - Claude Code would not send them.", warn = true)
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
             if (!file.busy) startedIdle += text
+            if (isRemoteControl(text)) bridgeBase = transcript?.bridgeStatus ?: 0
             localCard = null
             pending += text; if (now && tab != null && file.busy) sentNow += text; input.text = ""; attachments.clear(); renderTranscript(force = true)
             if (tab != null && opensDialog(text)) showDialogTerminal(tab)
@@ -2634,6 +2646,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
             val recent = t.entries.filter { it.kind == TranscriptEntry.Kind.USER }.takeLast(20).map { norm(it.text) }.toSet()
             pending.removeAll { norm(it) in recent }
         }
+        // /remote-control steht nie als Prompt im Protokoll, sobald es während der Arbeit läuft - nur als bridge_status.
+        if (t.bridgeStatus > bridgeBase) { pending.removeAll { isRemoteControl(it) }; bridgeBase = t.bridgeStatus }
         // Swing-HTML kennt nur eine Klasse je Element - grau per innerem span.
         sentNow.retainAll(pending.toSet())
         startedIdle.retainAll(pending.toSet())

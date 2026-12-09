@@ -79,6 +79,13 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.16.1</h3>
+            <ul>
+              <li>Fix: numbered lists in the session tab - a list continued after a paragraph goes on with "7." instead of
+                  restarting at 1, and bullets under a numbered item show as a nested list instead of getting numbers
+                  of their own.</li>
+              <li>Fix: <b>/remote-control</b> sent while Claude was working stayed "Queued" in the session tab.</li>
+            </ul>
             <h3>1.16.0</h3>
             <ul>
               <li>Session tab: <b>/usage</b> and <b>/status</b> show a card at the end of the conversation - plan limits,

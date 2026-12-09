@@ -114,20 +114,7 @@ object Md {
                     }
                     out.append("</table>\n"); continue
                 }
-                Regex("""^\s*([-*+]|\d+\.)\s+""").containsMatchIn(l) -> {
-                    flush()
-                    val ordered = Regex("""^\s*\d+\.""").containsMatchIn(l)
-                    out.append(if (ordered) "<ol>" else "<ul>")
-                    while (i < lines.size) {
-                        val m = Regex("""^\s*([-*+]|\d+\.)\s+(.*)""").find(lines[i]) ?: break
-                        val item = mutableListOf(m.groupValues[2])
-                        i++
-                        // Folgezeilen eines Punkts sind eingerückt.
-                        while (i < lines.size && lines[i].startsWith("  ") && !Regex("""^\s*([-*+]|\d+\.)\s+""").containsMatchIn(lines[i])) item += lines[i++].trim()
-                        out.append("<li>").append(item.joinToString(" ") { inline(it) }).append("</li>")
-                    }
-                    out.append(if (ordered) "</ol>" else "</ul>").append("\n"); continue
-                }
+                ITEM.containsMatchIn(l) -> { flush(); i = list(lines, i, out); out.append("\n"); continue }
                 l.isBlank() -> flush()
                 else -> para += l
             }
@@ -135,6 +122,38 @@ object Md {
         }
         flush()
         return out.toString()
+    }
+
+    private val ITEM = Regex("""^(\s*)([-*+]|\d+[.)])\s+(.*)""")
+
+    /**
+     * Liste ab Zeile [start] nach [out]; gibt die erste Zeile danach zurück. Nummerierte Listen behalten ihre erste Nummer
+     * (`<ol start>`): nach einem Absatz oder einer Überschrift zählt "7." weiter statt neu bei 1. Tiefer eingerückte Punkte
+     * werden zur Unterliste. Ebenso Spiegelstriche ohne Einrückung direkt unter einem nummerierten Punkt - so schreibt Claude
+     * Unterpunkte oft; flach in derselben Liste bekamen sie eigene Nummern und verschoben alle folgenden (2026-12-08).
+     */
+    private fun list(lines: List<String>, start: Int, out: StringBuilder): Int {
+        val first = ITEM.find(lines[start])!!
+        val indent = first.groupValues[1].length
+        val ordered = first.groupValues[2][0].isDigit()
+        val number = if (ordered) first.groupValues[2].dropLast(1).toIntOrNull() ?: 1 else 1
+        out.append(if (!ordered) "<ul>" else if (number != 1) "<ol start=\"$number\">" else "<ol>")
+        var i = start
+        while (i < lines.size) {
+            val m = ITEM.find(lines[i]) ?: break
+            if (m.groupValues[1].length < indent || m.groupValues[2][0].isDigit() != ordered) break
+            val item = mutableListOf(m.groupValues[3])
+            i++
+            // Folgezeilen eines Punkts sind eingerückt.
+            while (i < lines.size && lines[i].startsWith("  ") && !ITEM.containsMatchIn(lines[i])) item += lines[i++].trim()
+            out.append("<li>").append(item.joinToString(" ") { inline(it) })
+            val sub = if (i < lines.size) ITEM.find(lines[i]) else null
+            if (sub != null && (sub.groupValues[1].length > indent || ordered && sub.groupValues[1].length == indent && !sub.groupValues[2][0].isDigit()))
+                i = list(lines, i, out)
+            out.append("</li>")
+        }
+        out.append(if (ordered) "</ol>" else "</ul>")
+        return i
     }
 
     /** Anfang einer Nachricht für die Karte: einige nicht leere Zeilen, gekürzt. Zweiter Wert: ob etwas fehlt. */
