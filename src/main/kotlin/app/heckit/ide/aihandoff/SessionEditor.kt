@@ -277,7 +277,19 @@ object SessionEditors {
         return true
     }
 
-    /** Frühere Session fortsetzen ("Resume Claude Session…"): schon offenen Reiter zeigen, sonst `claude --resume` in ihrem Ordner. */
+    /**
+     * Frühere Session nur öffnen ("Open Claude Session…"): Reiter mit dem Gespräch, ohne Claude zu starten - wer nur nachlesen
+     * will, verbraucht so keine Tokens (2026-12-10). Fortgesetzt wird erst mit "Resume" oder einem Prompt, wie bei Reitern
+     * nach einem Neustart. Ein schon offener Reiter der Session kommt nur nach vorn.
+     */
+    fun openOld(project: Project, sessionId: String, transcript: String, title: String?, cwd: String) {
+        val open = FileEditorManager.getInstance(project).openFiles.filterIsInstance<SessionFile>().firstOrNull { it.currentSession(project) == sessionId }
+        if (open != null) { OpenFileDescriptor(project, open).navigate(true); return }
+        OpenFileDescriptor(project, SessionFile(null, sessionId, transcript, title, cwd)).navigate(true)
+        save(project)
+    }
+
+    /** Frühere Session fortsetzen: schon offenen Reiter zeigen, sonst `claude --resume` in ihrem Ordner. */
     fun resumeOld(project: Project, sessionId: String, cwd: String) {
         val manager = FileEditorManager.getInstance(project)
         val open = manager.openFiles.filterIsInstance<SessionFile>().firstOrNull { it.currentSession(project) == sessionId }
@@ -329,7 +341,7 @@ object SessionEditors {
 
     /** Offene Session-Reiter (Session, Protokoll, Titel) merken, damit sie nach einem Neustart wieder aufgehen. */
     fun save(project: Project) {
-        if (project.isDisposed || project.locationHash in closing || project.locationHash in switching) return
+        if (isClosing(project)) return
         val lines = FileEditorManager.getInstance(project).openFiles.filterIsInstance<SessionFile>().mapNotNull { f ->
             val id = f.currentSession(project) ?: return@mapNotNull null
             listOf(id, f.transcript.orEmpty(), f.title.orEmpty().replace('\t', ' ').replace('\n', ' '), f.cwd.orEmpty()).joinToString("\t")
@@ -345,8 +357,16 @@ object SessionEditors {
      */
     private val switching: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    /** Projekt (oder IDE) schließt gerade oder der Branch wechselt - dann Terminals nicht wegräumen. */
-    fun isClosing(project: Project) = project.isDisposed || project.locationHash in closing || project.locationHash in switching
+    /**
+     * Plugin wird entladen (Update ohne Neustart, [UnloadCleanup]): Die Session-Reiter gehen dabei zu. Das Schließen galt als
+     * Schließen von Hand - es beendete die ruhenden Claude-Prozesse in allen Projekten und leerte die Liste für den
+     * Neustart (Update auf 1.16.1, 2026-12-10). Bleibt gesetzt: Die Klassen dieser Version werden danach nicht mehr benutzt.
+     */
+    @Volatile var unloading = false
+
+    /** Projekt (oder IDE) schließt gerade, der Branch wechselt oder das Plugin wird entladen - dann Terminals nicht wegräumen. */
+    fun isClosing(project: Project) =
+        unloading || project.isDisposed || project.locationHash in closing || project.locationHash in switching
 
     fun restore(project: Project) {
         com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.connect(project)
@@ -2095,10 +2115,25 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private var noticeUntil = 0L
     private var noticeError = true
     private var noticeWarn = false
-    private val timer = Timer(700) { refresh() }
+    /** Zuletzt beim Auffrischen geworfene Ausnahme - dieselbe nur einmal melden. */
+    private var refreshError: String? = null
+    /**
+     * Auffrischen alle 700 ms. Eine Ausnahme darin landete jedes Mal als "Unhandled exception in EDT" im Fehlerbericht der IDE
+     * (URLDecoder, 1.13.0, 2026-11-29/12-01) - jetzt einmal ins Log, der nächste Lauf versucht es wieder.
+     */
+    private val timer = Timer(700) {
+        try { refresh(); refreshError = null }
+        catch (e: com.intellij.openapi.progress.ProcessCanceledException) { throw e }
+        catch (e: Exception) {
+            val key = e.toString()
+            if (key != refreshError) { refreshError = key; logger<SessionEditor>().warn("Handoff: session tab refresh failed", e) }
+        }
+    }
 
     init {
         refresh()
+        // ⌘C auf einer Markierung im Verlauf: Markdown statt dargestelltem Text; "⧉ Copy"-Links bleiben draußen.
+        MarkdownCopy.install(pane, this) { it.startsWith(COPY_LINK) || it.startsWith(REWIND_LINK) }
         object : com.intellij.openapi.project.DumbAwareAction() {
             override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) = openSearch()
         }.registerCustomShortcutSet(com.intellij.openapi.actionSystem.CommonShortcuts.getFind(), root, this)

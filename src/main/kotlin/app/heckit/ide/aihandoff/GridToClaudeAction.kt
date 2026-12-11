@@ -23,22 +23,25 @@ import java.util.Date
  * "Send to Claude Session…" mit Auswahl aller laufenden Sessions - auch in anderen Projekten oder IDEs (z. B. aus DataGrip);
  * die bekommen die Datei über `~/.claude/handoff/waiting/<id>.mention` (2026-11-26).
  */
-class GridToClaudeAction : DumbAwareAction() {
+open class GridToClaudeAction : DumbAwareAction() {
+    /** Im Menü des Ergebnis-Reiters (Rechtsklick auf den Reiter): ganze Tabelle statt Markierung, siehe [GridTabToClaudeAction]. */
+    protected open val wholeTable = false
+
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
         val project = e.project
         val target = project?.let(::lastTab)
-        e.presentation.isEnabledAndVisible = target != null && e.getData(DatabaseDataKeys.DATA_GRID_KEY) != null
-        if (target != null) e.presentation.text = "Send to Claude Session " +
+        e.presentation.isEnabledAndVisible = target != null && GridExport.grid(e, wholeTable) != null
+        if (target != null) e.presentation.text = (if (wholeTable) "Send Table to Claude Session " else "Send to Claude Session ") +
             StringUtil.shortenTextWithEllipsis(target.title ?: "New Session", 40, 0).replace("_", "__")
     }
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
-        val grid = e.getData(DatabaseDataKeys.DATA_GRID_KEY) ?: return
+        val grid = GridExport.grid(e, wholeTable) ?: return
         val tab = lastTab(project) ?: return
-        val (file, label) = GridExport.write(grid) ?: return
+        val (file, label) = GridExport.write(grid, wholeTable) ?: return
         SessionEditors.insertMention(project, tab, file.path, label)
     }
 
@@ -47,16 +50,18 @@ class GridToClaudeAction : DumbAwareAction() {
 }
 
 /** "Send to Claude Session…": alle laufenden Sessions in einem Handoff-Reiter, in jedem Projekt und jeder IDE. */
-class GridToClaudeChooseAction : DumbAwareAction() {
+open class GridToClaudeChooseAction : DumbAwareAction() {
+    protected open val wholeTable = false
+
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabledAndVisible = e.getData(DatabaseDataKeys.DATA_GRID_KEY) != null
+        e.presentation.isEnabledAndVisible = GridExport.grid(e, wholeTable) != null
     }
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project
-        val grid = e.getData(DatabaseDataKeys.DATA_GRID_KEY) ?: return
+        val grid = GridExport.grid(e, wholeTable) ?: return
         val targets = LiveSessions.list()
         if (targets.isEmpty()) {
             Messages.showInfoMessage(project, "No Claude session is running in a Handoff tab (in any IDE).", "Send to Claude Session")
@@ -74,7 +79,7 @@ class GridToClaudeChooseAction : DumbAwareAction() {
             })
             .setNamerForFiltering { it.title + " " + it.cwd }
             .setItemChosenCallback { target ->
-                val (file, label) = GridExport.write(grid) ?: return@setItemChosenCallback
+                val (file, label) = GridExport.write(grid, wholeTable) ?: return@setItemChosenCallback
                 send(target, file, label)
             }
             .createPopup()
@@ -93,6 +98,14 @@ class GridToClaudeChooseAction : DumbAwareAction() {
         tmp.renameTo(File(WaitingHook.waiting, "${target.id}.mention"))
     }
 }
+
+/**
+ * Rechtsklick auf den Reiter eines Abfrage-Ergebnisses (Services-Fenster, Gruppe Console.TabPopupGroup aus dem Database-Plugin,
+ * handoff-db.xml): die ganze Tabelle schicken. Im Raster selbst ist immer mindestens eine Zelle markiert - dort ging nur deren
+ * Zeile mit, für alles musste man erst alle Zellen markieren (2026-12-10).
+ */
+class GridTabToClaudeAction : GridToClaudeAction() { override val wholeTable = true }
+class GridTabToClaudeChooseAction : GridToClaudeChooseAction() { override val wholeTable = true }
 
 /** Eine laufende Claude-Code-Session in einem Handoff-Reiter (irgendeiner IDE). */
 class LiveSession(val id: String, val cwd: String, val title: String, val at: Long)
@@ -117,14 +130,27 @@ object LiveSessions {
 /** Export der Rasterdaten als Datei. */
 object GridExport {
     /**
+     * Raster des Kontextmenüs. Im Reiter-Menü gibt es keinen DATA_GRID_KEY, nur den Reiter (Content); sein Inhalt ist das
+     * GridMainPanel - so holt es auch "Rename Tab" des Database-Plugins (RenameTabAction). Der Schlüssel heißt bis 2026.2
+     * ViewContext.CONTENT_KEY ("runnerContents"), ab 2026.3 Content.CONTENT_KEY ("currentContents"); keiner gibt es in beiden
+     * Versionen, daher per Name (javap auf 2026.2, Quelle 2026.3).
+     */
+    fun grid(e: AnActionEvent, fromTab: Boolean): DataGrid? =
+        if (!fromTab) e.getData(DatabaseDataKeys.DATA_GRID_KEY)
+        else (TAB_CONTENT_KEYS.firstNotNullOfOrNull { e.getData(it) }?.singleOrNull()?.component as? com.intellij.database.run.ui.grid.GridMainPanel)?.grid
+
+    private val TAB_CONTENT_KEYS = listOf("currentContents", "runnerContents")
+        .map { com.intellij.openapi.actionSystem.DataKey.create<Array<com.intellij.ui.content.Content>>(it) }
+
+    /**
      * Die markierten Zeilen (ohne Markierung alle geladenen) und sichtbaren Spalten. Mehrere Zeilen als TSV mit Kopfzeile, eine
      * einzelne als Datensatz "Spalte: Wert" je Zeile - als TSV hielt Claude sie für eine ganze Tabelle (2026-11-26; vorher ging
      * bei nur einer markierten Zeile sogar das ganze Ergebnis mit).
      */
-    fun write(grid: DataGrid): Pair<File, String>? {
+    fun write(grid: DataGrid, wholeTable: Boolean = false): Pair<File, String>? {
         val model = grid.getDataModel(DataAccessType.DATA_WITH_MUTATIONS)
         val selected = grid.selectionModel.selectedRows
-        val rows: ModelIndexSet<com.intellij.database.datagrid.GridRow> = if (selected.size() > 0) selected else grid.visibleRows
+        val rows: ModelIndexSet<com.intellij.database.datagrid.GridRow> = if (selected.size() > 0 && !wholeTable) selected else grid.visibleRows
         val cols = grid.visibleColumns
         if (rows.size() == 0 || cols.size() == 0) return null
         fun clean(s: String?) = (s ?: "").replace(Regex("[\\t\\r\\n]+"), " ")

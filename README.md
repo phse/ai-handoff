@@ -99,6 +99,9 @@ of the chat, running it somewhere and pasting the output back, Claude proposes i
 ## Installation
 
 From the JetBrains Marketplace: *Settings | Plugins | Marketplace*, search for "Handoff for Claude Code".
+While Claude session tabs are open, updating or removing Handoff needs an IDE restart: reloading the plugin on the fly
+would close the session tabs and end the Claude sessions in them. The IDE offers **Restart IDE**; finish your session
+first. Without open session tabs, it installs and updates without a restart.
 
 Then:
 

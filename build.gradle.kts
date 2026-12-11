@@ -79,6 +79,26 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.16.2</h3>
+            <ul>
+              <li>While Claude session tabs are open, an update of Handoff no longer reloads the plugin on the fly - that
+                  closed all session tabs and ended the Claude sessions in them. The IDE offers <b>Restart IDE</b> instead;
+                  restart when your session is done. Without open session tabs, updates still need no restart.
+                  <b>Updating to this version still runs the old code: finish your Claude sessions first.</b></li>
+              <li>Fix: closing the session tabs during a plugin reload no longer ends the idle Claude sessions or forgets
+                  the open tabs for the next start.</li>
+              <li><b>Resume Claude Session…</b> is now <b>Open Claude Session…</b>: the session you pick opens in an editor
+                  tab to read, without starting Claude - reading costs no tokens. <b>Resume</b> in the tab (or sending a
+                  prompt) continues it. The dialog says which sessions it lists.</li>
+              <li>Session tab: <b>⌘C</b> on selected text copies Markdown - bold, <code>code</code>, headings, links and the
+                  numbers of lists stay. Apps that paste formatted text (mail, chat) still get it formatted.</li>
+              <li>Database results: right-click the result tab for <b>Send Table to Claude Session</b> - all loaded rows,
+                  without selecting every cell first. In the table itself it still sends the selected rows.</li>
+              <li>Fix: the Handoff tool window stayed empty when its first card was an image to review (error
+                  "getOrPut … is null").</li>
+              <li>Fix: an error while updating a session tab showed up as an IDE error every 0.7 seconds; it is now logged
+                  once and the next update tries again.</li>
+            </ul>
             <h3>1.16.1</h3>
             <ul>
               <li>Fix: numbered lists in the session tab - a list continued after a paragraph goes on with "7." instead of
@@ -472,6 +492,9 @@ tasks.runIde {
     // `./gradlew prepareSandbox_runIde -PdevBuild=$(date +%s)` lädt die laufende Sandbox ohne Neustart nach (autoReload).
     jvmArgs("-Didea.mcp.server.force.port=" + (providers.gradleProperty("sandboxMcpPort").orNull ?: "64499"))
     autoReload = true
+    // Sandbox: Neuladen trotz offener Session-Reiter erlauben (UpdateGuard), sonst ginge der Hot-Reload nach jedem Build nur
+    // mit Neustart. -PupdateGuard lässt die Sperre an (Handtest 56).
+    if (!providers.gradleProperty("updateGuard").isPresent) jvmArgs("-Dhandoff.reloadWithSessions=true")
     // Hot-Reload: Ein "required" bzw. per plugin.path eingebundenes Plugin lässt sich nicht entladen ("expected not to be
     // loaded but was included in the module graph"). Ohne beide lädt die Sandbox es normal aus plugins_runIde.
     doFirst {

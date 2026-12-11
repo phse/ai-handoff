@@ -80,6 +80,14 @@ is waiting. Notifications can be switched off in the operating system's settings
 
 ## What Claude can hand over
 
+Claude waits for your answer on every card: when `handoff_wait_for_result` returns "pending", it calls it again instead of
+moving on. If you would rather have Claude carry on and get your answer later (it then arrives as "Result of hN …"),
+put a line like this in your CLAUDE.md:
+
+```
+Handoff cards: after one "pending" from handoff_wait_for_result you may end your turn; I answer later.
+```
+
 ### Commands you run yourself
 
 Claude proposes a command; it appears as a card with the reason and the working directory. **Run** executes it in the
@@ -101,8 +109,10 @@ instead of writing them into the chat.
 For steps that belong together (verify, tag, push, upload) Claude proposes one card with all commands. **Run All** runs
 them one after another, each in its own Run tab, and stops at the first one that fails; **Run Step n** runs only the
 next one; **Copy** puts the remaining steps on the clipboard, joined with `&&`. Each command can be edited until it has
-run. Claude gets exit code and output per step and sees which steps
-were not run. Each command runs in its own shell, so `cd` and variables do not carry over.
+run. **Skip…** next to a step leaves it out, with an optional reason for Claude ("already ran it myself", "assume it
+succeeds"); **Undo** takes it back while the sequence is open. When the card is done, it lists the steps that did not
+run (skipped or after a failure) with **Copy** to run them yourself. Claude gets exit code and output per step and sees
+which steps were skipped (with the reason) or not run. Each command runs in its own shell, so `cd` and variables do not carry over.
 
 **Tools:** `handoff_propose_sequence`, `handoff_wait_for_result`.
 
@@ -275,6 +285,12 @@ in a terminal tab in the background and opens the session in an editor tab:
 - At the bottom, a field for your prompt: **Enter** sends it, **Shift+Enter** adds a line. It goes to the terminal as
   if you had typed it, so slash commands like `/clear` or `/compact` work too. After `/clear` the tab follows the new
   session.
+- **↑** in the empty prompt field brings back the prompts you sent from session tabs of this project (newest first),
+  **↓** goes forward again and back to the empty field. In a prompt with several lines the keys move the cursor until it
+  reaches the first or last line.
+- The first time Claude Code starts in a folder, it asks in the terminal whether you trust that folder. The tab shows
+  the question with **Answer in the Terminal**; until you have answered, **Send** keeps your prompt in the field
+  instead of losing it to the question.
 - `/resume ` (with a space) lists earlier sessions of the project and of the session's working folder by title and time;
   type to filter, pick one and press Enter: it continues in its own tab (`claude --resume`), not in this terminal.
 - Type `/` in the prompt field: a list suggests slash commands (built-in ones, your commands and skills, those of your
@@ -357,6 +373,7 @@ in a terminal tab in the background and opens the session in an editor tab:
 - While Claude works: **Interrupt (Esc)**. When Claude asks for a permission: **Yes**, **Yes, Don't Ask Again** and
   **No** (the keys 1, 2 and Esc in the terminal). **Show Terminal** brings up the terminal tab for anything else.
 - **Copy** at a code block copies its code, **Copy message** below a message copies the whole message as Markdown.
+  Both show while the mouse is over the code block or the message, only the one for the block under the mouse.
 - The globe next to the microphone runs `/remote-control`: control the session from your phone or claude.ai/code. While
   Remote Control is on, the globe is filled blue; clicking it then opens Claude Code's dialog in the terminal (QR code,
   **Disconnect this session**). Connecting needs no answer, so the terminal stays hidden.
@@ -380,13 +397,15 @@ experimental: a future IDE version may change it, and then only this part stops 
 
 **New Claude Session in Folder…** starts a session in a folder you choose, outside the project too. The project
 remembers that folder, so the session's cards and tab show here; the tab title adds the folder name.
-**Resume Claude Session…** lists the earlier sessions of the project and those folders (title or first prompt, date,
-number of prompts, the first prompt as tooltip). Pick one to continue it (`claude --resume`) in its folder in a new
-editor tab; a session already open in a tab just comes to the front. Both are in **⌘N** / **File | New** and the **⋮** menu.
+**Open Claude Session…** lists the earlier sessions started in the project folder (or below it) and in those other
+folders: the latest 80 session logs from `~/.claude/projects/` with at least one prompt (title or first prompt, date,
+number of prompts, the first prompt as tooltip). Pick one and it opens in an editor tab to read, without starting
+Claude, so reading costs no tokens. **Resume** in the tab (or sending a prompt) continues it (`claude --resume`) in its
+folder; a session already open in a tab just comes to the front. Both are in **⌘N** / **File | New** and the **⋮** menu.
 
 In the 2026.3 Home window of PhpStorm, IntelliJ IDEA and PyCharm (no project open), the left side has a **New Claude Session…** button below *Open*, *New* and
-*Clone Repository*: choose a folder, and the session opens in an editor tab. **Resume Claude Session…** there lists the
-latest sessions of all folders and continues the one you pick in its folder. Setting up the hooks also adds `~/.claude/commands/show-in-editor.md` (unless you have your own
+*Clone Repository*: choose a folder, and the session opens in an editor tab. **Open Claude Session…** there lists the
+latest sessions of all folders and opens the one you pick; **Resume** continues it in its folder. Setting up the hooks also adds `~/.claude/commands/show-in-editor.md` (unless you have your own
 command of that name).
 
 ## Sessions tab
@@ -431,7 +450,7 @@ The **⋮** menu of the tool window:
 |---|---|
 | **New Claude Session** | Claude Code in a terminal tab in the background, the session in an editor tab (also ⌘N, **+**). |
 | **New Claude Session in Folder…** | The same in a folder you choose, outside the project too. |
-| **Resume Claude Session…** | Pick an earlier session of the project and continue it in an editor tab. |
+| **Open Claude Session…** | Open an earlier session of the project in an editor tab to read it; **Resume** there continues it. |
 | **Guide** | Opens this guide in the IDE. |
 | **Handoff Tools…** | Calls per feature; switch its CLAUDE.md instruction and its permission. |
 | **Update CLAUDE.md Instructions…** | Lets Claude add the instructions your CLAUDE.md is missing. |
@@ -454,3 +473,4 @@ you want: **Send to Claude** hands the prompt to a Claude Code session of this p
   IDEs each run their own server; Claude talks to the one it is connected to.
 - **Claude doesn't use the tools:** add the snippet to `CLAUDE.md`, or ask explicitly ("via Handoff").
 - **`pending` from handoff_wait_for_result:** normal after 50 seconds; Claude calls it again.
+

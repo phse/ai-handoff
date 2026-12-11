@@ -68,18 +68,21 @@
     <depends optional="true" config-file="handoff-vcs.xml">com.intellij.platform.vcs</depends>
     <!-- Claude-Sessions im Terminal der IDE (neues Terminal): starten und Eingaben schicken. -->
     <depends>org.jetbrains.plugins.terminal</depends>
-    <!-- Knöpfe "New/Resume Claude Session…" im Home window ab 2026.3 (Modul intellij.platform.ide.nonModalWelcomeScreen, intern -
+    <!-- Knöpfe "New/Open Claude Session…" im Home window ab 2026.3 (Modul intellij.platform.ide.nonModalWelcomeScreen, intern -
          nur über das Customization-Plugin der IDE erreichbar, das es mitbringt; laut intellij-community: IDEA und PyCharm).
          Rider hat das Fenster auch, sein Plugin ist nicht öffentlich. -->
     <!-- Datenbank-Ergebnis an eine Claude-Session (Kontextmenü im Ergebnis). Das Grid-Plugin heißt bis 2026.2
          intellij.grid.plugin, ab 2026.3 com.intellij.grid mit intellij.grid.plugin als Alias - beide Namen zusammen
          luden die Datei zweimal ("ID is already taken", 2026-11-26). -->
     <depends optional="true" config-file="handoff-grid.xml">intellij.grid.plugin</depends>
+    <depends optional="true" config-file="handoff-db.xml">com.intellij.database</depends>
     <depends optional="true" config-file="handoff-welcome.xml">com.intellij.phpstorm.customization</depends>
     <depends optional="true" config-file="handoff-welcome-idea.xml">com.intellij.idea.customization</depends>
     <depends optional="true" config-file="handoff-welcome-pycharm.xml">intellij.pycharm.community.customization.shared</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- Kein Neuladen per Update, solange Session-Reiter offen sind (UpdateGuard.kt). -->
+        <ide.dynamicPluginVetoer implementation="app.heckit.ide.aihandoff.UpdateGuard"/>
         <postStartupActivity implementation="app.heckit.ide.aihandoff.ScreenshotTrigger"/>
         <toolWindow id="Handoff" anchor="right" canCloseContents="false"
                     factoryClass="app.heckit.ide.aihandoff.HandoffToolWindowFactory"/>
@@ -103,8 +106,8 @@
                 description="Start Claude Code in another folder (outside this project, too) and show the session in an editor tab">
             <add-to-group group-id="NewGroup" relative-to-action="Handoff.NewClaudeSession" anchor="after"/>
         </action>
-        <action id="Handoff.ResumeClaudeSession" class="app.heckit.ide.aihandoff.ResumeSessionAction" text="Resume Claude Session…"
-                description="Choose an earlier Claude Code session of this project and continue it in an editor tab">
+        <action id="Handoff.ResumeClaudeSession" class="app.heckit.ide.aihandoff.ResumeSessionAction" text="Open Claude Session…"
+                description="Open an earlier Claude Code session of this project in an editor tab to read it; Resume there continues it">
             <add-to-group group-id="NewGroup" relative-to-action="Handoff.NewClaudeSessionInFolder" anchor="after"/>
         </action>
         <action id="Handoff.AddNote" class="app.heckit.ide.aihandoff.AddNoteAction" text="Add Note for Claude…"

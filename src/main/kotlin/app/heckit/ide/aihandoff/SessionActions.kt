@@ -65,7 +65,12 @@ class WelcomeNewSessionAction : DumbAwareAction() {
     }
 }
 
-/** "Resume Claude Session…": frühere Sessions des Projekts (und der Ordner, in denen es Sessions gestartet hat) zur Auswahl. */
+/**
+ * "Open Claude Session…" (früher "Resume Claude Session…"): frühere Sessions des Projekts zur Auswahl. Zur Wahl stehen die
+ * Protokolle unter `~/.claude/projects/`, deren Arbeitsordner der Projektordner (samt Unterordnern) oder einer der Ordner ist,
+ * in denen es per "New Claude Session in Folder…" Sessions gestartet hat; die neuesten 80, nur mit mindestens einem Prompt.
+ * Die gewählte öffnet sich nur zum Lesen, gestartet wird sie erst im Reiter ([SessionEditors.openOld]).
+ */
 open class ResumeSessionAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) { e.presentation.isEnabled = e.project != null }
@@ -77,15 +82,18 @@ open class ResumeSessionAction : DumbAwareAction() {
         val found = ProgressManager.getInstance().runProcessWithProgressSynchronously<List<PastSession>, RuntimeException>(
             { PastSessions.list(dirs) }, "Reading Claude Sessions", true, project) ?: return
         if (found.isEmpty()) {
-            Messages.showInfoMessage(project, if (dirs == null) "No Claude Code sessions found." else "No Claude Code sessions found for this project.", "Resume Claude Session")
+            Messages.showInfoMessage(project, if (dirs == null) "No Claude Code sessions found." else "No Claude Code sessions found for this project.", "Open Claude Session")
             return
         }
-        val dialog = ResumeDialog(project, found)
-        if (dialog.showAndGet()) dialog.selected?.let { SessionEditors.resumeOld(project, it.id, it.cwd) }
+        // Woher die Liste kommt, stand nirgends (2026-12-10: "aus welchem Pool bedient sich der Dialog?").
+        val from = if (dirs == null) "The latest sessions of all folders." else "Sessions started in this project's folder" +
+            (if (dirs.size > 1) " or in the ${dirs.size - 1} other folder" + (if (dirs.size > 2) "s" else "") + " you started sessions in from here" else "") + "."
+        val dialog = ResumeDialog(project, found, "$from Open shows the conversation; Claude starts only when you click Resume or send a prompt in the tab.")
+        if (dialog.showAndGet()) dialog.selected?.let { SessionEditors.openOld(project, it.id, it.file, it.title, it.cwd) }
     }
 }
 
-class PastSession(val id: String, val cwd: String, val at: Long, val title: String?, val firstPrompt: String?, val prompts: Int)
+class PastSession(val id: String, val cwd: String, val at: Long, val title: String?, val firstPrompt: String?, val prompts: Int, val file: String)
 
 /** Protokolle früherer Sessions unter `~/.claude/projects/<Ordner mit - statt Sonderzeichen>/<id>.jsonl`. */
 object PastSessions {
@@ -128,7 +136,7 @@ object PastSessions {
                 }
             }
         }
-        return PastSession(f.nameWithoutExtension, cwd?.trimEnd('/') ?: return null, f.lastModified(), title, first, prompts)
+        return PastSession(f.nameWithoutExtension, cwd?.trimEnd('/') ?: return null, f.lastModified(), title, first, prompts, f.path)
     }
 
     /** Getippter Prompt; Werkzeug-Ergebnisse und Befehls-Markup (`<command-name>` …) zählen nicht. */
@@ -147,7 +155,7 @@ object PastSessions {
     private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString
 }
 
-private class ResumeDialog(private val project: Project, private val sessions: List<PastSession>) : DialogWrapper(project) {
+private class ResumeDialog(private val project: Project, private val sessions: List<PastSession>, private val hint: String) : DialogWrapper(project) {
     private val time = SimpleDateFormat("dd.MM. HH:mm")
     private val model = com.intellij.ui.CollectionListModel(sessions)
     /** Filter wie in den Dialogen der IDE: tippen grenzt ein, Pfeiltasten und Enter wirken weiter auf die Liste. */
@@ -188,8 +196,9 @@ private class ResumeDialog(private val project: Project, private val sessions: L
     }
 
     init {
-        title = "Resume Claude Session"
-        setOKButtonText("Resume")
+        title = "Open Claude Session"
+        // Öffnet nur den Reiter; fortgesetzt (und damit Tokens verbraucht) wird erst dort per "Resume" oder Prompt.
+        setOKButtonText("Open")
         object : DoubleClickListener() {
             override fun onDoubleClick(event: MouseEvent): Boolean { if (selected != null) doOKAction(); return true }
         }.installOn(list)
@@ -207,6 +216,9 @@ private class ResumeDialog(private val project: Project, private val sessions: L
     override fun createCenterPanel(): JComponent = javax.swing.JPanel(java.awt.BorderLayout(0, JBUI.scale(6))).apply {
         add(filter, java.awt.BorderLayout.NORTH)
         add(JBScrollPane(list).apply { preferredSize = JBUI.size(720, 420) }, java.awt.BorderLayout.CENTER)
+        add(com.intellij.ui.components.JBLabel("<html>$hint</html>").apply {
+            foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground(); font = JBUI.Fonts.smallFont()
+        }, java.awt.BorderLayout.SOUTH)
     }
     override fun getPreferredFocusedComponent(): JComponent = filter.textEditor
 }

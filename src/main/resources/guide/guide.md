@@ -416,13 +416,15 @@ experimental: a future IDE version may change it, and then only this part stops 
 
 **New Claude Session in Folder…** starts a session in a folder you choose, outside the project too. The project
 remembers that folder, so the session's cards and tab show here; the tab title adds the folder name.
-**Resume Claude Session…** lists the earlier sessions of the project and those folders (title or first prompt, date,
-number of prompts, the first prompt as tooltip). Pick one to continue it (`claude --resume`) in its folder in a new
-editor tab; a session already open in a tab just comes to the front. Both are in **⌘N** / **File | New** and the **⋮** menu.
+**Open Claude Session…** lists the earlier sessions started in the project folder (or below it) and in those other
+folders: the latest 80 session logs from `~/.claude/projects/` with at least one prompt (title or first prompt, date,
+number of prompts, the first prompt as tooltip). Pick one and it opens in an editor tab to read, without starting
+Claude, so reading costs no tokens. **Resume** in the tab (or sending a prompt) continues it (`claude --resume`) in its
+folder; a session already open in a tab just comes to the front. Both are in **⌘N** / **File | New** and the **⋮** menu.
 
 In the 2026.3 Home window of PhpStorm, IntelliJ IDEA and PyCharm (no project open), the left side has a **New Claude Session…** button below *Open*, *New* and
-*Clone Repository*: choose a folder, and the session opens in an editor tab. **Resume Claude Session…** there lists the
-latest sessions of all folders and continues the one you pick in its folder. Setting up the hooks also adds `~/.claude/commands/show-in-editor.md` (unless you have your own
+*Clone Repository*: choose a folder, and the session opens in an editor tab. **Open Claude Session…** there lists the
+latest sessions of all folders and opens the one you pick; **Resume** continues it in its folder. Setting up the hooks also adds `~/.claude/commands/show-in-editor.md` (unless you have your own
 command of that name).
 
 ## Sessions tab
@@ -467,7 +469,7 @@ The **⋮** menu of the tool window:
 |---|---|
 | **New Claude Session** | Claude Code in a terminal tab in the background, the session in an editor tab (also ⌘N, **+**). |
 | **New Claude Session in Folder…** | The same in a folder you choose, outside the project too. |
-| **Resume Claude Session…** | Pick an earlier session of the project and continue it in an editor tab. |
+| **Open Claude Session…** | Open an earlier session of the project in an editor tab to read it; **Resume** there continues it. |
 | **Guide** | Opens this guide. |
 | **Handoff Tools…** | Calls per feature; switch its CLAUDE.md instruction and its permission. |
 | **Update CLAUDE.md Instructions…** | Lets Claude add the instructions your CLAUDE.md is missing. |

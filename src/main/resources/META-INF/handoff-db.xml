@@ -1,0 +1,16 @@
+<idea-plugin>
+    <!-- Ganze Ergebnistabelle per Rechtsklick auf den Reiter des Ergebnisses (Gruppen aus dem Database-Plugin). -->
+    <actions>
+        <action id="app.heckit.ide.aihandoff.GridTabToClaude" class="app.heckit.ide.aihandoff.GridTabToClaudeAction"
+                text="Send Table to Claude Session" description="Write all loaded rows of this result to a file and mention it in the Claude session tab used last"
+                icon="/icons/handoff.svg">
+            <add-to-group group-id="Console.TabPopupGroup" anchor="last"/>
+            <add-to-group group-id="Console.TabPopupGroup.Embedded" anchor="last"/>
+        </action>
+        <action id="app.heckit.ide.aihandoff.GridTabToClaudeChoose" class="app.heckit.ide.aihandoff.GridTabToClaudeChooseAction"
+                text="Send Table to Claude Session…" description="Write all loaded rows of this result to a file and mention it in a Claude session of any project or IDE">
+            <add-to-group group-id="Console.TabPopupGroup" anchor="last"/>
+            <add-to-group group-id="Console.TabPopupGroup.Embedded" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

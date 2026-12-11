@@ -260,6 +260,14 @@ internal class HandoffPanel(private val project: Project, private val compact: B
         }
     }.apply { border = JBUI.Borders.customLineTop(JBColor.border()) }
     private val scroll = JBScrollPane(list).apply { border = JBUI.Borders.empty() }
+    /**
+     * Vorschaubilder der Bild-Karten. Muss vor dem init-Block stehen: Der baut die Karten schon auf, eine weiter unten
+     * deklarierte Map war dann noch null - wartete beim Öffnen des Fensters eine Bild-Karte, brach der Aufbau mit einer NPE ab
+     * (idea.log 2026-11 bis 2026-12-06, 17 Mal).
+     */
+    private val thumbs = HashMap<String, Icon?>()
+    /** Ebenso vor init: Ein Initialisierer weiter unten setzte den eben in rebuild() gemerkten Stand wieder auf null. */
+    private var lastKey: Any? = null
 
     init {
         // Kompakt steht die Liste im Verlauf des Session-Reiters, der selbst scrollt.
@@ -276,8 +284,6 @@ internal class HandoffPanel(private val project: Project, private val compact: B
             })
         rebuild()
     }
-
-    private var lastKey: Any? = null
 
     private fun rebuildCompact() {
         // Im Session-Reiter nur Karten dieser Session (bzw. ohne sicher bekannte Session) - nicht die Frage der Nachbar-Session.
@@ -1262,8 +1268,6 @@ internal class HandoffPanel(private val project: Project, private val compact: B
         })
         return card
     }
-
-    private val thumbs = HashMap<String, Icon?>()
 
     // Schlüssel mit Änderungszeit und Größe: Claude überschreibt Bilder oft unter gleichem Namen (2026-11-15 alte Vorschau).
     private fun thumb(path: String): Icon? = thumbs.getOrPut(File(path).let { "$path|${it.lastModified()}|${it.length()}" }) {

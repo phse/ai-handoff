@@ -9,7 +9,7 @@
         <action id="Handoff.WelcomeNewClaudeSession" class="app.heckit.ide.aihandoff.WelcomeNewSessionAction"
                 text="New Claude Session…" description="Choose a folder and start Claude Code there, the session in an editor tab"/>
         <action id="Handoff.WelcomeResumeClaudeSession" class="app.heckit.ide.aihandoff.WelcomeResumeSessionAction"
-                text="Resume Claude Session…" description="Choose an earlier Claude Code session from any folder and continue it in an editor tab"/>
+                text="Open Claude Session…" description="Open an earlier Claude Code session from any folder in an editor tab to read it; Resume there continues it"/>
         <group id="NonModalWelcomeScreen.LeftTabActions">
             <reference ref="WelcomeScreen.OpenDirectoryProject"/>
             <reference ref="NonModalWelcomeScreen.LeftTabActions.New.Action"/>

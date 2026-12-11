@@ -21,6 +21,8 @@ class UnloadCleanup : DynamicPluginListener {
 
     override fun beforePluginUnload(pluginDescriptor: IdeaPluginDescriptor, isUpdate: Boolean) {
         if (pluginDescriptor.pluginId.idString != "app.heckit.ide.aihandoff") return
+        // Vor dem Schließen der Session-Reiter: Claude-Terminals und die Liste für den Neustart bleiben dann stehen.
+        SessionEditors.unloading = true
         NoteGutter.uninstallAll()
         for (project in ProjectManager.getInstance().openProjects) {
             Guide.closeAll(project)
