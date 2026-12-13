@@ -201,13 +201,24 @@ class TerminalBridge(private val project: Project) {
         return false
     }
 
+    /** Ab dieser Länge geht ein einzeiliger Slash-Befehl als Einfügen raus (kurze wie bisher getippt). */
+    private val PASTE_MIN = 80
+
     fun send(id: String, text: String, execute: Boolean, enter: String = "\r"): Boolean {
         if (!isOpen(id)) return false
         val tab = tabs[id]!!
         // Mehrzeilig nicht als Einfügen (bracketed paste): Claude Code schließt Eingefügtes in <pasted_content id="…"> ein, und
         // Remote Control zeigt die Marker an. Esc+Enter ist der Zeilenumbruch von Claude Code (wie Shift+Enter) - so kommt der
         // Text als ein getippter Prompt an (2026-11-15 per PTY mit Claude Code 2.1.325 geprüft, auch ohne Pausen).
-        TerminalApi.send(tab, text.replace("\r\n", "\n").replace("\n", "\u001b\r"), execute = false)
+        // Eine Zeile dagegen als Einfügen: Seit Claude Code 2.1.345 hält es einen langen Schwall ohne Markierung selbst für
+        // eingefügt und packt ihn in <pasted_content> - ein langes "/compact …" lief so nie als Befehl (2026-12-13, drei Versuche
+        // im Protokoll). Im Terminal eingefügt (bracketed paste) lief dieselbe Zeile als Befehl. Tasten (Esc, Auswahl, kurz)
+        // gehen weiter roh.
+        val oneLine = !text.contains('\n') && !text.contains('\r')
+        // Nur für Slash-Befehle: Ob ein normaler langer Prompt als Einfügen in <pasted_content> landet, ist nicht geprüft.
+        val payload = if (execute && oneLine && text.startsWith("/") && text.length > PASTE_MIN) "\u001b[200~$text\u001b[201~"
+            else text.replace("\r\n", "\n").replace("\n", "\u001b\r")
+        TerminalApi.send(tab, payload, execute = false)
         // Enter getrennt und etwas später: Kommt "Text\r" in einem Stück, hält Claude Code es für eingefügten Text und macht
         // aus dem \r einen Zeilenumbruch (Sandbox 2026-11-14, nicht jedes Mal) - der Prompt bliebe ungesendet im Feld stehen.
         if (execute) javax.swing.Timer(ENTER_DELAY_MS) { if (isOpen(id)) TerminalApi.send(tab, enter, execute = false) }.apply { isRepeats = false; start() }

@@ -79,6 +79,11 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.17.1</h3>
+            <ul>
+              <li>Fix: a long slash command sent from the session tab (e.g. <b>/compact</b> with instructions) did not run -
+                  recent Claude Code versions took it for pasted text. It is now sent like a paste in the terminal.</li>
+            </ul>
             <h3>1.17.0</h3>
             <ul>
               <li>Answer cards from your phone (experimental): while Remote Control is on, Claude writes each card into the
