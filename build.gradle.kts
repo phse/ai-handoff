@@ -79,6 +79,23 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.17.0</h3>
+            <ul>
+              <li>Answer cards from your phone (experimental): while Remote Control is on, Claude writes each card into the
+                  chat. Reply "yes"/"no", an option number or "ok" from the phone; the answer goes to the card in the IDE.
+                  Handoff only accepts answers that are in a message you wrote, never one Claude wrote itself; secrets are
+                  never answered this way.</li>
+              <li>A card from a session with its own editor tab no longer pops up the Handoff tool window: the tab's icon
+                  gets a blue dot until you select it.</li>
+              <li>Commands run in the Run window now have <b>Rerun</b> and <b>Stop</b> in its toolbar.</li>
+              <li>New tool <code>handoff_open_file</code>: Claude opens a file to read in the window of the session's
+                  project, also files outside the project. <code>open -a</code> picked whatever IDE window was active
+                  last.</li>
+              <li>Session tab: file names Claude writes as <code>code</code> become links, also with spaces or in
+                  subfolders, when exactly one file matches.</li>
+              <li>Fix: <b>/effort</b>, <b>/model</b> and <b>/focus</b> sent while Claude was working stayed "Queued" in the
+                  session tab.</li>
+            </ul>
             <h3>1.16.2</h3>
             <ul>
               <li>While Claude session tabs are open, an update of Handoff no longer reloads the plugin on the fly - that

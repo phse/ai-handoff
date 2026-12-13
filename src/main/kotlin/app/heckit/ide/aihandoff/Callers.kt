@@ -18,7 +18,18 @@ object Callers {
      * Session, die gerade das Werkzeug [tool] aufruft. [probe]: Text, der in der Eingabe stehen muss; null bei Werkzeugen
      * ohne Eingabe (handoff_end_task) - dann zählt nur ein ganz frischer Aufruf.
      */
-    fun session(tool: String, probe: String?): String? {
+    fun session(tool: String, probe: String?): String? = call(tool, probe)?.let { (o, f) ->
+        o.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString ?: f.name.removeSuffix(".call")
+    }
+
+    /** Protokoll (JSONL) der Session, die gerade [tool] aufruft - steht als `transcript_path` in der Hook-Eingabe. */
+    fun transcript(tool: String, probe: String?): String? =
+        call(tool, probe)?.first?.get("transcript_path")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { File(it).isFile }
+
+    /** Protokoll der Session, die die Karte [p] gerade geschickt hat. */
+    fun transcript(p: Proposal): String? = transcript(tool(p), probe(p).trim().takeIf { it.isNotEmpty() } ?: return null)
+
+    private fun call(tool: String, probe: String?): Pair<com.google.gson.JsonObject, File>? {
         val now = System.currentTimeMillis()
         val maxAge = if (probe == null) BARE_MAX_AGE_MS else MAX_AGE_MS
         return WaitingHook.waiting.listFiles { f -> f.name.endsWith(".call") && now - f.lastModified() < maxAge }.orEmpty()
@@ -28,7 +39,7 @@ object Callers {
                 val name = o.get("tool_name")?.takeIf { it.isJsonPrimitive }?.asString ?: return@firstNotNullOfOrNull null
                 if (!name.endsWith("__$tool")) return@firstNotNullOfOrNull null
                 if (probe != null && strings(o.get("tool_input")).none { it.trim() == probe || it.contains(probe) }) return@firstNotNullOfOrNull null
-                o.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString ?: f.name.removeSuffix(".call")
+                o to f
             }
     }
 

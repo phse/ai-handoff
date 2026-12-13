@@ -60,6 +60,8 @@ class SessionFile(val tab: String?, val sessionId: String?, restoredTranscript: 
     init { isWritable = false }
     /** Claude arbeitet gerade - der Reiter zeigt dann einen Spinner statt des Handoff-Symbols ([SessionIconProvider]). */
     @Volatile var busy: Boolean = false
+    /** Neue Karte dieser Session, der Reiter war nicht vorn: Punkt am Symbol, bis er ausgewählt wird ([SessionEditors.revealCards]). */
+    @Volatile var attention: Boolean = false
     /** Mit `claude --resume` gestartet, die Session hat sich noch nicht gemeldet: Reiter zeigt "Resuming session…" mit Spinner. */
     @Volatile var resuming: Boolean = false
     /** Arbeitsordner der Session - auch außerhalb des Projekts möglich ("New Claude Session in Folder…"). */
@@ -93,12 +95,35 @@ class SessionEditorProvider : FileEditorProvider, DumbAware {
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
 
-/** Symbol des Session-Reiters: Spinner, solange Claude arbeitet, sonst das Handoff-Symbol. */
+/** Symbol des Session-Reiters: Spinner, solange Claude arbeitet, sonst das Handoff-Symbol; Punkt bei neuer Karte. */
 class SessionIconProvider : com.intellij.ide.FileIconProvider {
-    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? =
-        // Spinner nur im Reiter: Reiter fragen mit ICON_FLAG_READ_STATUS (EditorsSplitters), die Navigationsleiste mit 0
-        // (PsiNavBarItem.getIcon) - und frischt ihr Symbol nicht auf, der Spinner blieb dort stehen (2026-11-18).
-        (file as? SessionFile)?.let { if (it.busy && flags and com.intellij.openapi.util.Iconable.ICON_FLAG_READ_STATUS != 0) HandoffSpinner.icon else HandoffIcons.editor() }
+    override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? {
+        val f = file as? SessionFile ?: return null
+        // Spinner und Punkt nur im Reiter: Reiter fragen mit ICON_FLAG_READ_STATUS (EditorsSplitters), die Navigationsleiste
+        // mit 0 (PsiNavBarItem.getIcon) - und frischt ihr Symbol nicht auf, der Spinner blieb dort stehen (2026-11-18).
+        if (flags and com.intellij.openapi.util.Iconable.ICON_FLAG_READ_STATUS == 0) return HandoffIcons.editor()
+        val base = if (f.busy) HandoffSpinner.icon else HandoffIcons.editor()
+        return if (f.attention) AttentionDot(base) else base
+    }
+}
+
+/** Symbol mit Punkt rechts oben: Im Reiter wartet eine neue Karte. */
+private class AttentionDot(private val base: Icon) : Icon {
+    override fun getIconWidth() = base.iconWidth
+    override fun getIconHeight() = base.iconHeight
+    override fun paintIcon(c: java.awt.Component?, g: java.awt.Graphics, x: Int, y: Int) {
+        base.paintIcon(c, g, x, y)
+        val g2 = g.create() as java.awt.Graphics2D
+        g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+        val d = com.intellij.util.ui.JBUI.scale(7)
+        val ring = com.intellij.util.ui.JBUI.scale(1)
+        val dx = x + iconWidth - d; val dy = y
+        g2.color = c?.background ?: com.intellij.util.ui.UIUtil.getPanelBackground()
+        g2.fillOval(dx - ring, dy - ring, d + 2 * ring, d + 2 * ring)
+        g2.color = JBColor.namedColor("IconBadge.infoBackground", JBColor(0x3574F0, 0x548AF7))
+        g2.fillOval(dx, dy, d, d)
+        g2.dispose()
+    }
 }
 
 /**
@@ -301,15 +326,31 @@ object SessionEditors {
     }
 
     /**
-     * Neue Karte: Handoff-Fenster öffnen - außer ein Session-Reiter ist vorn, der zeigt die Karte selbst am Ende des
-     * Gesprächs; das aufspringende Fenster würde dort nur stören.
+     * Neue Karte sichtbar machen: Steht sie im gerade offenen Session-Reiter, reicht das. Hat die Session einen anderen
+     * offenen Reiter, bekommt der einen Punkt am Symbol - das aufspringende Handoff-Fenster war „nervig“, sobald in
+     * irgendeinem Reiter etwas passierte (Nutzer, 2026-12-11). Nur ohne eigenen Reiter geht das Handoff-Fenster auf.
      */
-    /** Neue Karte sichtbar machen: steht sie im gerade offenen Session-Reiter, reicht das, sonst das Handoff-Fenster zeigen. */
     fun revealCards(project: Project, card: Proposal? = null) {
-        val tab = FileEditorManager.getInstance(project).selectedEditor?.file as? SessionFile
+        val manager = FileEditorManager.getInstance(project)
+        val tab = manager.selectedEditor?.file as? SessionFile
         val owner = card?.owner
         if (tab != null && (owner == null || owner == tab.currentSession(project))) return
+        val own = owner?.let { o -> manager.openFiles.filterIsInstance<SessionFile>().firstOrNull { it.currentSession(project) == o } }
+        if (own != null) {
+            if (own !in manager.selectedFiles) { own.attention = true; refreshTab(project, own) }
+            return
+        }
         com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("Handoff")?.show()
+    }
+
+    /** Symbol und Name eines Session-Reiters neu zeichnen (Reiter und Navigationsleiste). */
+    fun refreshTab(project: Project, file: SessionFile) {
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({
+            runCatching {
+                com.intellij.openapi.fileEditor.ex.FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(file)
+                com.intellij.ide.ui.VirtualFileAppearanceListener.fireVirtualFileAppearanceChanged(file)
+            }
+        }, project.disposed)
     }
 
     fun closeAll(project: Project) {
@@ -579,7 +620,11 @@ object SessionLinks {
      * Möglichst viel klickbar machen: Code-Spannen mit einem vorhandenen Dateipfad, nackte Web-Adressen und vorhandene
      * absolute Pfade im Fließtext. Nicht innerhalb von Links und Codeblöcken.
      */
-    fun linkify(html: String, base: String?): String {
+    /**
+     * [find]: sucht einen Dateinamen, der weder absolut noch relativ zu [base] passt (Code-Spanne mit bloßem Namen, siehe
+     * [SessionEditor.findKnown]); null = nicht gefunden.
+     */
+    fun linkify(html: String, base: String?, find: (String) -> File? = { null }): String {
         val out = StringBuilder()
         var inLink = 0; var inPre = 0
         SEGMENT.findAll(html).forEach { m ->
@@ -608,8 +653,12 @@ object SessionLinks {
         // Code-Spannen danach (sie stehen nicht in Links).
         val withCode = CODE.replace(out.toString()) { m ->
             val raw = StringUtil.unescapeXmlEntities(m.groupValues[1])
-            if (raw.contains(' ') || !raw.contains('.') && !raw.contains('/')) return@replace m.value
-            if (resolve(raw, base) == null) m.value else a(raw, m.value)
+            // Leerzeichen erlaubt (Dateinamen wie "Entwurf 3.pdf"); verlinkt wird nur, was als Datei existiert.
+            if (!raw.contains('.') && !raw.contains('/') || raw.length > 200 || raw.contains('\n')) return@replace m.value
+            if (resolve(raw, base) != null) return@replace a(raw, m.value)
+            // Bloßer Dateiname, den Claude nicht verlinkt hat (2026-12-13: Anhänge in einem Unterordner, Namen mit
+            // Leerzeichen): in den Ordnern der Dateien dieser Session suchen.
+            find(raw)?.let { a(it.path, m.value) } ?: m.value
         }
         return boldTargets(withCode)
     }
@@ -731,6 +780,15 @@ class Transcript(val path: String) {
     /** Zahl der `bridge_status`-Zeilen ("/remote-control is active"), siehe [SessionEditor] beim Aufräumen vorgemerkter Prompts. */
     @Volatile var bridgeStatus = 0
         private set
+    /**
+     * Modell und Effort der letzten API-Anfrage der Hauptsession (`api-request`, `params.model` bzw.
+     * `params.output_config.effort`). /model und /effort während der Arbeit schreiben nichts ins Protokoll - erst die nächste
+     * Anfrage trägt den neuen Wert (Claude Code 2.1.345, 2026-12-11).
+     */
+    @Volatile var apiModel: String? = null
+        private set
+    @Volatile var apiEffort: String? = null
+        private set
     /** Letzter Werkzeugaufruf ungekürzt (Name und Befehl bzw. Datei) - zeigt bei einer Freigabe, worum es geht. */
     var lastTool: String? = null
         private set
@@ -784,9 +842,9 @@ class Transcript(val path: String) {
         val end = bytes.lastIndexOf('\n'.code.toByte())
         if (end < 0) return false
         offset += end + 1
-        val before = listOf(entries.size, title, background.keys.toList(), remote)
+        val before = listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort)
         String(bytes, 0, end, Charsets.UTF_8).lineSequence().forEach { line -> if (line.isNotBlank()) runCatching { parse(JsonParser.parseString(line).asJsonObject) } }
-        return listOf(entries.size, title, background.keys.toList(), remote) != before
+        return listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort) != before
     }
 
     private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString
@@ -805,6 +863,10 @@ class Transcript(val path: String) {
             "ai-title" -> if (!customTitle) title = o.str("aiTitle") ?: title
             "custom-title" -> o.str("customTitle")?.takeIf { it.isNotBlank() }?.let { title = it; customTitle = true }
             "bridge-session" -> remote = !o.str("bridgeSessionId").isNullOrEmpty()
+            "api-request" -> if (o.str("querySource").let { it == null || it == "repl_main_thread" }) o.getAsJsonObject("params")?.let { p ->
+                p.str("model")?.let { apiModel = it }
+                p.getAsJsonObject("output_config")?.str("effort")?.let { apiEffort = it }
+            }
             // Während Claude arbeitet abgeschickte Prompts stehen nur als Anhang im Protokoll.
             "attachment" -> {
                 val a = o.getAsJsonObject("attachment") ?: return
@@ -1084,6 +1146,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private val startedIdle = mutableSetOf<String>()
     /** Zahl der `bridge_status`-Zeilen, als /remote-control abgeschickt wurde - kommt eine neue, ist es gelaufen. */
     private var bridgeBase = 0
+    /** Abgeschickte Einstellungs-Befehle ([settingCommand]) mit Zeitpunkt - nach [SETTING_MS] gelten sie als gelaufen. */
+    private val settingSentAt = mutableMapOf<String, Long>()
     /** Vorschlag von Claude Code für den nächsten Prompt (grau im leeren Feld, Tab übernimmt ihn). */
     // Hier oben deklariert: renderTranscript (und damit applyEmptyText) läuft schon im init (2026-11-18).
     private var suggestion: String? = null
@@ -1947,6 +2011,31 @@ private class SessionEditor(private val project: Project, private val file: Sess
 
     private fun isRemoteControl(cmd: String) = cmd.trim() == "/remote-control" || cmd.trim() == "/rc"
 
+    /**
+     * Einstellungs-Befehle, die Claude Code sofort ausführt - auch während Claude arbeitet - und die dabei nichts ins
+     * Protokoll schreiben: Im Reiter blieben sie ewig bei "Queued" (2026-12-11, /effort per Protokoll belegt, /focus vom
+     * Nutzer gemeldet; /model nicht geprüft, aber gleich behandelt). Liefert den Namen ohne Schrägstrich.
+     */
+    private fun settingCommand(cmd: String): String? =
+        cmd.trim().takeIf { it.startsWith("/") }?.removePrefix("/")?.substringBefore(' ')?.takeIf { it in SETTING_COMMANDS }
+
+    /** Trägt die letzte API-Anfrage schon den Wert von /effort bzw. /model? Dann ist der Befehl sicher gelaufen. */
+    private fun settingApplied(cmd: String, t: Transcript): Boolean {
+        val value = cmd.trim().substringAfter(' ', "").trim().lowercase().takeIf { it.isNotEmpty() } ?: return false
+        return when (settingCommand(cmd)) {
+            "effort" -> t.apiEffort == value
+            "model" -> t.apiModel?.let { m -> m.equals(value, true) || m.contains(value.substringBefore('['), true) } == true
+            else -> false
+        }
+    }
+
+    /** Einstellungs-Befehl abgeschickt: merken und nach [SETTING_MS] neu zeichnen, damit er verschwindet. */
+    private fun settingSent(cmd: String) {
+        if (settingCommand(cmd) == null) return
+        settingSentAt[cmd] = System.currentTimeMillis()
+        javax.swing.Timer(SETTING_MS.toInt() + 100) { renderTranscript(force = true) }.apply { isRepeats = false; start() }
+    }
+
     private fun runCommand(cmd: String, card: Boolean = true) {
         if (card) StatusCards.handles(cmd)?.let { showCard(it); return }
         if (SlashArguments.needsValue(cmd) != null) { askValue(cmd); return }
@@ -1959,6 +2048,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
             if (!file.busy) startedIdle += cmd
             if (isRemoteControl(cmd)) bridgeBase = transcript?.bridgeStatus ?: 0
+            settingSent(cmd)
             pending += cmd; renderTranscript(force = true)
             input.requestFocusInWindow()
         }
@@ -2297,6 +2387,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             if (pending.isEmpty()) pendingBase = transcript?.entries?.count { it.kind == TranscriptEntry.Kind.USER } ?: 0
             if (!file.busy) startedIdle += text
             if (isRemoteControl(text)) bridgeBase = transcript?.bridgeStatus ?: 0
+            settingSent(text)
             localCard = null
             pending += text; if (now && tab != null && file.busy) sentNow += text; input.text = ""; attachments.clear(); renderTranscript(force = true)
             if (tab != null && opensDialog(text)) showDialogTerminal(tab)
@@ -2531,7 +2622,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 // Kopieren: je Codeblock und die ganze Nachricht als Markdown - Markieren im Verlauf nimmt Links und ▶ mit.
                 val code = Md.codeBlocks(e.text)
                 var n = 0
-                val body = PRE.replace(SessionLinks.linkify(promptLinks(Md.document(e.text)), baseDir())) { m ->
+                val body = PRE.replace(SessionLinks.linkify(promptLinks(Md.document(e.text)), baseDir(), ::findKnown)) { m ->
                     val id = "c$key-${n++}"
                     copyTexts[id] = code.getOrNull(n - 1) ?: StringUtil.unescapeXmlEntities(m.groupValues[2].replace(TAG, ""))
                     copyLink(id) + m.value
@@ -2683,12 +2774,26 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         // /remote-control steht nie als Prompt im Protokoll, sobald es während der Arbeit läuft - nur als bridge_status.
         if (t.bridgeStatus > bridgeBase) { pending.removeAll { isRemoteControl(it) }; bridgeBase = t.bridgeStatus }
+        // /effort und /model: gelaufen, sobald eine API-Anfrage den Wert trägt - frühere gleiche Befehle sind damit überholt.
+        for (name in listOf("effort", "model")) {
+            val last = pending.indexOfLast { settingCommand(it) == name && settingApplied(it, t) }
+            if (last >= 0) pending.filterIndexed { i, p -> i <= last && settingCommand(p) == name }.forEach { pending.remove(it) }
+        }
+        // Sonst nach kurzer Zeit wegnehmen: /focus (keine Spur im Protokoll) immer, /effort und /model, sobald Claude fertig
+        // ist (abgeschickt im Leerlauf oder während des letzten Schritts - dann folgt keine API-Anfrage mehr).
+        val now = System.currentTimeMillis()
+        pending.removeAll { p ->
+            val name = settingCommand(p) ?: return@removeAll false
+            now - (settingSentAt[p] ?: 0L) >= SETTING_MS && (name == "focus" || !file.busy)
+        }
+        settingSentAt.keys.retainAll(pending.toSet())
         // Swing-HTML kennt nur eine Klasse je Element - grau per innerem span.
         sentNow.retainAll(pending.toSet())
         startedIdle.retainAll(pending.toSet())
         applyEmptyText()
         for (p in pending) html.append("<div class=\"user\"><span class=\"pending\">").append(StringUtil.escapeXmlEntities(p).replace("\n", "<br>"))
-            .append(if (p in startedIdle) (if (p.startsWith("/")) "<br><i>Running…</i></span></div>" else "<br><i>Sent - Claude is on it.</i></span></div>")
+            .append(if (settingCommand(p) != null) "<br><i>Sent - Claude Code applies it right away.</i></span></div>"
+                else if (p in startedIdle) (if (p.startsWith("/")) "<br><i>Running…</i></span></div>" else "<br><i>Sent - Claude is on it.</i></span></div>")
                 else if (p in sentNow) "<br><i>Sent now - Claude stops its current step and reads it right away.</i></span></div>"
                 else "<br><i>Queued - Claude reads it after its current step (Ctrl+Enter sends right away).</i></span></div>")
         localCard?.let { cmd ->
@@ -2712,6 +2817,34 @@ private class SessionEditor(private val project: Project, private val file: Sess
         if (atEnd) scrollToEnd() else SwingUtilities.invokeLater { bar.value = value }
         // Erst nach dem Layout des neuen Inhalts wieder auf fremde Höhenänderungen achten.
         SwingUtilities.invokeLater { SwingUtilities.invokeLater { lastHeight = bar.maximum; renderingNow = false } }
+    }
+
+    /** Treffer von [findKnown] je Name; geleert, wenn sich die Dateien der Session ändern. */
+    private val knownCache = HashMap<String, File?>()
+    private var knownFor = -1
+
+    /**
+     * Bloßen Dateinamen (aus einer Code-Spanne) einer Datei zuordnen: gleicher Name wie eine Datei der Session (Dateiliste),
+     * sonst in deren Ordnern, im Arbeitsordner und je eine Ebene darunter. Nur bei genau einem Treffer.
+     */
+    private fun findKnown(raw: String): File? {
+        val name = raw.trim().takeIf { it.isNotEmpty() && !it.startsWith("/") && !it.startsWith("~") } ?: return null
+        val items = attachments()
+        if (knownFor != attachedCache.first) { knownCache.clear(); knownFor = attachedCache.first }
+        return knownCache.getOrPut(name) {
+            items.map { File(it.path) }.filter { it.path.endsWith("/$name") }.distinct().singleOrNull()?.let { return@getOrPut it }
+            val dirs = (listOfNotNull(baseDir()) + items.mapNotNull { File(it.path).parent }).distinct().take(30)
+            val hits = LinkedHashSet<File>()
+            for (d in dirs) {
+                val dir = File(d)
+                File(dir, name).takeIf { it.isFile }?.let { hits += it.normalize() }
+                dir.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.take(100)?.forEach { sub ->
+                    File(sub, name).takeIf { it.isFile }?.let { hits += it.normalize() }
+                }
+                if (hits.size > 1) break
+            }
+            hits.singleOrNull()
+        }
     }
 
     private fun attachments(): List<Attachments.Item> {
@@ -2973,7 +3106,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val loading = file.resuming && terminal
         val isBusy = waiting == null && (working != null || wasSent || loading)
         busy.text = if (loading && working == null && !wasSent) "Resuming session…" else "Claude is working…"
-        if (file.busy != isBusy) { file.busy = isBusy; updateTabTitle() }
+        if (file.busy != isBusy) {
+            file.busy = isBusy; updateTabTitle()
+            // Claude ist fertig: vorgemerkte /effort bzw. /model gelten jetzt als gelaufen (siehe renderTranscript).
+            if (!isBusy && pending.any { settingCommand(it) != null }) SwingUtilities.invokeLater { renderTranscript(force = true) }
+        }
         if (busy.isVisible != isBusy) { busy.isVisible = isBusy; conversation.revalidate(); if (isBusy) scrollToEnd() }
 
         headerLinks.removeAll()
@@ -3203,6 +3340,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         private val INLINE_CODE = Regex("<code>([^<]{2,2000})</code>")
         private val TAG = Regex("<[^>]+>")
         private const val NOTICE_MS = 8_000L
+        /** So lange steht ein Einstellungs-Befehl (/effort, /model, /focus) im Reiter, bevor er als gelaufen gilt. */
+        private const val SETTING_MS = 3_000L
+        private val SETTING_COMMANDS = setOf("effort", "model", "focus")
         private const val FADE_MS = 800L
     }
 

@@ -47,6 +47,8 @@ class ToolsDialog(private val project: Project, private val calls: Map<String, I
             com.intellij.icons.AllIcons.Actions.Diff, listOf("handoff_request_review")),
         Group("Notes from the editor", "Claude fetches notes you left on lines without a review.",
             com.intellij.icons.AllIcons.General.Balloon, listOf("handoff_get_notes")),
+        Group("Open files for you", "Claude opens a file to read (notes, reports) in this project's window, not in the last active one.",
+            com.intellij.icons.AllIcons.Actions.MenuOpen, listOf("handoff_open_file")),
         Group("One changelist per task", "Each task's changes land in their own changelist \"Claude: <title>\" to review and commit.",
             com.intellij.icons.AllIcons.Vcs.Changelist, listOf("handoff_begin_task", "handoff_end_task")),
         Group("Waiting for your answer", "Claude fetches the outcome of every card. Needed by all features above.",

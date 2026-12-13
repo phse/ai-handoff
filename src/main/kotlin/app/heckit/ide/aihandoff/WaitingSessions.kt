@@ -44,7 +44,9 @@ object WaitingHook {
         "and link it; write names of actions and settings pages in bold - the tab links exact matches by itself. " +
         // 2026-11-15: Ein gerendertes 3D-Bild ging per `open` an Vorschau statt an Handoff.
         "Show images the user should look at, approve or choose from (renders, screenshots, variants) with the MCP tool " +
-        "handoff_show_images (load it via ToolSearch if deferred), not with open or another app."
+        "handoff_show_images (load it via ToolSearch if deferred), not with open or another app. " +
+        // 2026-12-11: `open -a PhpStorm` öffnete Dateien im zuletzt aktiven Fenster statt im Projekt der Session.
+        "Open files the user should read in the IDE with handoff_open_file, not with open -a."
 
     /**
      * Regeln für die Karten - nur für Werkzeuge, die nicht per `permissions.deny` gesperrt sind. Stehen sie nur in einer langen

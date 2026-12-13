@@ -90,6 +90,7 @@ of the chat, running it somewhere and pasting the output back, Claude proposes i
 | `handoff_end_task` | – | the files changed in the calling session's task; makes the next running task's or the previous changelist active again, removes the task's changelist if empty |
 | `handoff_request_review` | `summary` (one or two sentences) | an `id` at once; reviews the changelist of the session's current or last task, otherwise all local changes except other sessions' tasks |
 | `handoff_get_notes` | – | the open line notes (`path:line`, note, line of code) and removes them; `No open notes.` |
+| `handoff_open_file` | `path` (absolute or relative to the project root), `line` (optional, 1-based) | opens the file in the IDE window of the session's project, also outside the project |
 | `handoff_ask` | `questions` (list of `{question` (Markdown), `options` (list of `{label, description}`), `multiSelect}`), `title` (optional) | an `id` at once; one card, several questions with Back/Next, radio buttons or checkboxes and a field for an own answer per question |
 | `handoff_checklist` | `items` (list of `{step` (Markdown), `expected` (optional)`}`), `title` (optional) | an `id` at once; `handoff_wait_for_result` returns passed / failed / not done per step with the notes |
 | `handoff_request_secret` | `file` (absolute or relative to the project root), `label` (what to enter), `key` (optional, e.g. `API_KEY`) | an `id` at once; `handoff_wait_for_result` returns `set` (never the value) or `dismissed` |

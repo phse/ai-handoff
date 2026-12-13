@@ -59,6 +59,8 @@ If the MCP tools handoff_* are available, use them:
   handoff_wait_for_result: I approve or send notes on single lines (path:line and
   text). Apply the notes, then ask again. If I say I left notes in the editor,
   fetch them with handoff_get_notes.
+- Files I should read (notes, reports, drafts): open them in the IDE with
+  handoff_open_file instead of `open -a`, which picks the last active IDE window.
 - Questions with options for me (which variant, which findings to save): ask them
   with handoff_ask (options with a short description, multiSelect when several fit)
   instead of in the terminal, and wait with handoff_wait_for_result.
@@ -88,6 +90,10 @@ Hovering a card shows a **✕** to close it.
   misses instructions for new features.
 - **Session tab in front:** cards of a session whose editor tab is in front show there only. Sessions of other IDEs and
   other projects never show up here.
+- **Session tab in the background:** a card of a session that has its own editor tab does not pop up the tool window;
+  the tab's icon gets a blue dot until you select it. Only sessions without a tab open the tool window.
+- **Run window:** commands run in the Run tool window. Its toolbar has **Rerun** (run the command again, the card keeps
+  its first result) and **Stop**.
 - **Open in Editor** and **Show in Editor:** a card of a session links to its editor tab. **Show in Editor** brings the
   open tab to the front; **Open in Editor** opens a new tab when the session has none yet.
 
@@ -396,6 +402,14 @@ in a terminal tab in the background and opens the session in an editor tab:
 - The globe next to the microphone runs `/remote-control`: control the session from your phone or claude.ai/code. While
   Remote Control is on, the globe is filled blue; clicking it then opens Claude Code's dialog in the terminal (QR code,
   **Disconnect this session**). Connecting needs no answer, so the terminal stays hidden.
+- **Answer cards from your phone (experimental):** while Remote Control is on, Claude writes each card into the chat
+  (command, question with numbered options, review) and says how to answer. Reply "yes"/"no", an option number or
+  "ok" from the phone; the answer goes to the card in the IDE. Handoff only accepts it when it is in a message you wrote,
+  never one Claude wrote itself. Secrets are never answered this way.
+- Commands like `/effort`, `/model` and `/focus` run at once, also while Claude works; the tab shows them as sent and
+  removes them once applied.
+- File names Claude writes as `code` become links when exactly one file matches (a file of the session, or in its
+  folders).
 
 **Open in Handoff** in the context menu of a terminal tab where Claude Code runs opens its session in an editor tab,
 and the tab takes over that terminal (prompts, slash commands, buttons). Handoff finds the session through Claude's process.
@@ -496,6 +510,11 @@ you want: **Send to Claude** hands the prompt to a Claude Code session of this p
 ## Version history
 
 <!-- Newest version first. The first line under a version heading is shown as a one-line notice after an update. -->
+
+### 1.17.0
+
+Answer cards from your phone with Remote Control (experimental), **Rerun** and **Stop** for commands, a dot on the session
+tab instead of a popping tool window, and file names as links.
 
 ### 1.13.0
 

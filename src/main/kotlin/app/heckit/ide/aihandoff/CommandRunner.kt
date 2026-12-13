@@ -50,7 +50,12 @@ object CommandRunner {
             })
     }
 
-    private fun exec(project: Project, command: String, workingDir: String, title: String, output: StringBuffer, started: () -> Unit, done: (Int) -> Unit) {
+    /**
+     * [reuse]: Reiter im Run-Fenster, den der Lauf ersetzt (Rerun). Ein Rerun ändert die Karte nicht mehr - ihr Ergebnis
+     * hat Claude schon; er bekommt einen eigenen Ausgabepuffer.
+     */
+    private fun exec(project: Project, command: String, workingDir: String, title: String, output: StringBuffer, started: () -> Unit,
+                     done: (Int) -> Unit, reuse: RunContentDescriptor? = null) {
         // Interaktive Login-Shell, damit PATH und Variablen aus .zshrc/.bashrc (z. B. JAVA_HOME) gelten. Mit PTY, damit
         // Rückfragen (Login, Passwort, y/n) im Run-Fenster beantwortet werden können und Passwörter verdeckt bleiben.
         val shell = System.getenv("SHELL")?.takeIf { it.isNotBlank() } ?: "/bin/zsh"
@@ -81,9 +86,32 @@ object CommandRunner {
         // Eingaben (Passwörter) nicht ein - die normale Run-Konsole spiegelt jede Eingabe selbst.
         @Suppress("UnstableApiUsage") // einzige Stelle; alles andere am Terminal läuft über SessionTerminals.kt
         val console = TerminalExecutionConsoleBuilder(project).build().apply { attachToProcess(handler) }
-        val descriptor = RunContentDescriptor(console, handler, console.component, title)
+        // Werkzeugleiste links wie bei Run-Konfigurationen: Rerun und Stop. Ohne sie ließ sich ein Befehl (etwa eine App
+        // starten) nicht noch einmal ausführen (Nutzer, 2026-12-11).
+        val group = com.intellij.openapi.actionSystem.DefaultActionGroup()
+        val toolbar = com.intellij.openapi.actionSystem.ActionManager.getInstance().createActionToolbar("HandoffRun", group, false)
+        toolbar.targetComponent = console.component
+        val panel = javax.swing.JPanel(java.awt.BorderLayout()).apply {
+            add(toolbar.component, java.awt.BorderLayout.WEST)
+            add(console.component, java.awt.BorderLayout.CENTER)
+        }
+        val descriptor = RunContentDescriptor(console, handler, panel, title)
+        group.add(object : com.intellij.openapi.project.DumbAwareAction("Rerun", "Run the command again",
+            com.intellij.icons.AllIcons.Actions.Restart) {
+            override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+            override fun update(e: com.intellij.openapi.actionSystem.AnActionEvent) { e.presentation.isEnabled = handler.isProcessTerminated }
+            override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) {
+                exec(project, command, workingDir, title, StringBuffer(), started = {}, done = {}, reuse = descriptor)
+            }
+        })
+        group.add(object : com.intellij.openapi.project.DumbAwareAction("Stop", "Stop the command",
+            com.intellij.icons.AllIcons.Actions.Suspend) {
+            override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+            override fun update(e: com.intellij.openapi.actionSystem.AnActionEvent) { e.presentation.isEnabled = !handler.isProcessTerminated }
+            override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) { handler.destroyProcess() }
+        })
         Disposer.register(descriptor, console)
-        RunContentManager.getInstance(project).showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor)
+        RunContentManager.getInstance(project).showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor, reuse)
         handler.startNotify()
     }
 }

@@ -25,6 +25,8 @@ class SessionTabReturn(private val project: Project) : FileEditorManagerListener
 
     override fun selectionChanged(event: FileEditorManagerEvent) {
         val new = event.newFile ?: return
+        // Reiter mit neuer Karte ausgewählt: Punkt am Symbol weg (SessionEditors.revealCards).
+        if (new is SessionFile && new.attention) { new.attention = false; SessionEditors.refreshTab(project, new) }
         val old = event.oldFile ?: return
         if (new != old) state.cameFrom[new] = old
     }

@@ -42,7 +42,16 @@ class HandoffToolset : McpToolset {
         ApplicationManager.getApplication().invokeLater({
             SessionEditors.revealCards(project, p)
         }, project.disposed)
-        return "Proposed as ${p.id}. The user decides in the IDE. Call handoff_wait_for_result(id=\"${p.id}\") to get the result."
+        return "Proposed as ${p.id}. The user decides in the IDE. Call handoff_wait_for_result(id=\"${p.id}\") to get the result." + remote(p)
+    }
+
+    /**
+     * Remote Control an: den Hinweis gleich mitgeben, nicht erst nach dem ersten Warten - sonst sah man am Handy fast eine
+     * Minute lang nichts (2026-12-09).
+     */
+    private suspend fun remote(p: Proposal): String = withContext(Dispatchers.IO) {
+        val transcript = runCatching { Callers.transcript(p) }.getOrNull()
+        if (RemoteCards.isRemote(transcript)) RemoteCards.hint(p) else ""
     }
 
     private fun workingDir(project: com.intellij.openapi.project.Project, workingDirectory: String): String {
@@ -83,7 +92,7 @@ class HandoffToolset : McpToolset {
         ApplicationManager.getApplication().invokeLater({
             SessionEditors.revealCards(project, p)
         }, project.disposed)
-        return "Proposed as ${p.id} (${list.size} steps). The user decides in the IDE. Call handoff_wait_for_result(id=\"${p.id}\") to get the result."
+        return "Proposed as ${p.id} (${list.size} steps). The user decides in the IDE. Call handoff_wait_for_result(id=\"${p.id}\") to get the result." + remote(p)
     }
 
     @McpTool
@@ -105,10 +114,38 @@ class HandoffToolset : McpToolset {
     ): String {
         val project = currentCoroutineContext().project
         val p = HandoffService.getInstance(project).find(id) ?: return "Unknown id $id."
-        withTimeoutOrNull(timeoutSeconds.coerceIn(1, 50) * 1000L) { p.done.await() }
+        // Session vor dem Warten bestimmen: Die Hook-Datei des Aufrufs gilt nur kurz (Callers).
+        val transcript = withContext(Dispatchers.IO) { runCatching { Callers.transcript("handoff_wait_for_result", id) }.getOrNull() }
+        // Mit Remote Control kürzer warten: Eine Nachricht vom Handy erreicht Claude erst nach dem Ende des Aufrufs.
+        val remote = withContext(Dispatchers.IO) { RemoteCards.isRemote(transcript) }
+        withTimeoutOrNull(timeoutSeconds.coerceIn(1, if (remote) 15 else 50) * 1000L) { p.done.await() }
         val text = p.resultText()
         if (p.state == Proposal.State.FINISHED || p.state == Proposal.State.DISMISSED) p.fetched = true
+        if (p.isPending && remote) return text + RemoteCards.hint(p)
         return text
+    }
+
+    @McpTool
+    @McpDescription(
+        """
+        |Experimental. Passes the user's reply from Remote Control (phone, claude.ai/code) on to an open Handoff card, for
+        |when they cannot see the IDE. Only after handoff_wait_for_result said Remote Control is on and the user answered in
+        |chat. reply must be the user's own words, verbatim - the IDE checks that they are in a message from the user.
+        |Commands run on a clear yes ("ja", "ok") and are dismissed on a clear no. Secrets cannot be answered this way.
+        """
+    )
+    suspend fun handoff_answer_remote(
+        @McpDescription("Id of the open card.")
+        id: String,
+        @McpDescription("The user's reply, verbatim as they wrote it.")
+        reply: String,
+    ): String {
+        val project = currentCoroutineContext().project
+        val p = HandoffService.getInstance(project).find(id) ?: return "Unknown id $id."
+        return withContext(Dispatchers.IO) {
+            val transcript = runCatching { Callers.transcript("handoff_answer_remote", reply.trim().take(40)) }.getOrNull()
+            RemoteCards.answer(project, p, reply, transcript)
+        }
     }
 
     @McpTool
@@ -170,7 +207,7 @@ class HandoffToolset : McpToolset {
         ApplicationManager.getApplication().invokeLater({
             SessionEditors.revealCards(project, p)
         }, project.disposed)
-        return "Shown as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answer."
+        return "Shown as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answer." + remote(p)
     }
 
     @McpTool
@@ -196,7 +233,7 @@ class HandoffToolset : McpToolset {
         ApplicationManager.getApplication().invokeLater({
             SessionEditors.revealCards(project, p)
         }, project.disposed)
-        return "Asked as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answers."
+        return "Asked as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answers." + remote(p)
     }
 
     @McpTool
@@ -219,7 +256,7 @@ class HandoffToolset : McpToolset {
         if (list.isEmpty()) return "No steps given."
         val p = HandoffService.getInstance(project).proposeChecklist(title.trim(), list)
         ApplicationManager.getApplication().invokeLater({ SessionEditors.revealCards(project, p) }, project.disposed)
-        return "Checklist handed over as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the results."
+        return "Checklist handed over as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the results." + remote(p)
     }
 
     @McpTool
@@ -246,7 +283,7 @@ class HandoffToolset : McpToolset {
         if (key.isNotEmpty() && !Regex("^[A-Za-z_][A-Za-z0-9_.\\-]*$").matches(key)) return "Invalid key: $key"
         val p = HandoffService.getInstance(project).proposeSecret(label.trim(), target, key.trim())
         ApplicationManager.getApplication().invokeLater({ SessionEditors.revealCards(project, p) }, project.disposed)
-        return "Asked as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to learn whether the user entered it."
+        return "Asked as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to learn whether the user entered it." + remote(p)
     }
 
     @McpTool
@@ -276,7 +313,38 @@ class HandoffToolset : McpToolset {
         ApplicationManager.getApplication().invokeLater({
             SessionEditors.revealCards(project, p)
         }, project.disposed)
-        return "Review requested as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answer."
+        return "Review requested as ${p.id}. Call handoff_wait_for_result(id=\"${p.id}\") to get the user's answer." + remote(p)
+    }
+
+    /**
+     * Datei im Projekt der aufrufenden Session öffnen. `open -a PhpStorm <datei>` nimmt für Dateien außerhalb aller Projekte
+     * (Scratchpad) das zuletzt aktive Fenster (CommandLineProcessor.findBestProject), das MCP-Werkzeug open_file_in_editor
+     * lehnt sie ganz ab (2026-12-11).
+     */
+    @McpTool
+    @McpDescription(
+        """
+        |Opens a file for the user to read in the IDE window of the project this session runs in - also files outside
+        |the project (scratchpad, other folders). Use it instead of `open -a <IDE>` or `open`, which pick whatever IDE
+        |window was active last.
+        """
+    )
+    suspend fun handoff_open_file(
+        @McpDescription("Absolute path, or relative to the project root.")
+        path: String,
+        @McpDescription("Line to put the caret on, 1-based. 0 = start of the file.")
+        line: Int = 0,
+    ): String {
+        val project = currentCoroutineContext().project
+        val p = path.trim().removePrefix("file://")
+        val io = File(p).let { if (it.isAbsolute) it else File(project.basePath ?: System.getProperty("user.home"), p) }
+        if (!io.isFile) return "No such file: ${io.path}"
+        val vf = withContext(Dispatchers.IO) { com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(io.toPath()) }
+            ?: return "The IDE cannot read ${io.path}"
+        withContext(Dispatchers.EDT) {
+            com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf, (line - 1).coerceAtLeast(0), 0).navigate(true)
+        }
+        return "Opened ${io.path} in the IDE window of project ${project.name}."
     }
 
     @McpTool

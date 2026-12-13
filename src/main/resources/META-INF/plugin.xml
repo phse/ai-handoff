@@ -52,7 +52,7 @@
 <h3>Setup</h3>
 <ul>
   <li>Enable the IDE's MCP server (<b>Settings | Tools | MCP Server</b>) and connect Claude Code to it.</li>
-  <li>Claude Code then sees the tools <code>handoff_propose_command</code>, <code>handoff_propose_sequence</code>, <code>handoff_wait_for_result</code>, <code>handoff_show_images</code>, <code>handoff_ask</code>, <code>handoff_checklist</code>, <code>handoff_request_secret</code>, <code>handoff_request_review</code>, <code>handoff_get_notes</code>, <code>handoff_begin_task</code> and <code>handoff_end_task</code>.</li>
+  <li>Claude Code then sees the tools <code>handoff_propose_command</code>, <code>handoff_propose_sequence</code>, <code>handoff_wait_for_result</code>, <code>handoff_show_images</code>, <code>handoff_ask</code>, <code>handoff_checklist</code>, <code>handoff_request_secret</code>, <code>handoff_request_review</code>, <code>handoff_get_notes</code>, <code>handoff_open_file</code>, <code>handoff_begin_task</code> and <code>handoff_end_task</code>.</li>
   <li>Tell Claude when to use them: the empty <i>Commands</i> tab copies a ready-made snippet for your <code>CLAUDE.md</code>.</li>
   <li>The built-in guide (<b>Guide</b> in the tool window's ⋮ menu) lists the setup and a prompt per feature.</li>
 </ul>
