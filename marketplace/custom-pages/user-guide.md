@@ -341,7 +341,7 @@ in a terminal tab in the background and opens the session in an editor tab:
   bar - green, yellow from 60 %, red from 85 % - with reset time and time left.
 - The header shows your plan limits (5 hours, week) and, for the session that last updated the status line, model and
   context use; the text turns yellow or red as they fill up. Needs **Show Plan Limits…** from the Usage tab to be set up.
-- **Files (N)** in the header opens a sidebar with every file of the session as a card with a preview: what Claude
+- The folder button with the number of files in the header opens a sidebar with every file of the session as a card with a preview: what Claude
   wrote, edited or linked, and what you attached (@, pasted images, paths in the prompt) - each file once, newest first.
   Filter by **All / Claude / You** and by type (**Images**, **Text & code**, **Other**); temp files are hidden unless
   **Temp** is ticked. A click jumps to the last mention in the conversation and highlights it briefly (click again for
@@ -369,16 +369,19 @@ in a terminal tab in the background and opens the session in an editor tab:
   the tool window. A card shows in the tab of the session that sent it: a hook tells Handoff which session calls a
   handoff tool (sessions started before the hooks were updated still get a guess by working folder).
 - Session tabs open again after an IDE restart. If the session no longer runs in the IDE terminal, **Resume** (next to
-  the prompt field, or **Resume in Terminal** at the top) continues it (`claude --resume`) in a new terminal tab.
+  the prompt field, or the ▶ button at the top right, "Resume in Terminal") continues it (`claude --resume`) in a new terminal tab.
 - A file you open from a link in the conversation and close again takes you back to the session tab (the IDE's own
   history leaves session tabs out).
 - **↶** next to the time of a prompt goes back to before it, like `/rewind`: **Code and Conversation**, **Conversation
   Only** or **Code Only**. Code: the files Claude changed from there on get their earlier content back. Conversation:
   Claude forgets this prompt and everything after it, and the prompt goes back into the field to edit. Works when Claude
   is done and the session runs in the IDE terminal; Handoff ends Claude Code there and resumes it at that point.
-- While Claude works: **Interrupt (Esc)**. When Claude asks for a permission: **Yes**, **Yes, Don't Ask Again** and
-  **No** (the keys 1, 2 and Esc in the terminal). **Show Terminal** brings up the terminal tab for anything else.
+- While Claude works: the stop button at the top right (Interrupt, Esc). When Claude asks for a permission: **Yes**, **Yes, Don't Ask Again** and
+  **No** (the keys 1, 2 and Esc in the terminal). The console button next to it (Show Terminal) brings up the terminal tab for anything else.
 - **Copy** at a code block copies its code, **Copy message** below a message copies the whole message as Markdown.
+- **React** next to **Copy message** under Claude's last answer opens a small emoji picker: 👍 👎 ❤️ ❓ 🤷, your three
+  most recent other emojis and ▾ for more. The emoji goes to Claude as your next prompt. It shows until you send another
+  prompt (`/effort`, `/model` and `/focus` don't count).
   Both show while the mouse is over the code block or the message, only the one for the block under the mouse.
 - The globe next to the microphone runs `/remote-control`: control the session from your phone or claude.ai/code. While
   Remote Control is on, the globe is filled blue; clicking it then opens Claude Code's dialog in the terminal (QR code,

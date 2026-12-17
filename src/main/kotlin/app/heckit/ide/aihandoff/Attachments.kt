@@ -51,7 +51,10 @@ object Attachments {
         System.getProperty("java.io.tmpdir")?.trimEnd('/')?.plus("/"))
 
     /** Temp-Ordner und Scratchpads; eingefügte Bilder (liegen auch im Temp-Ordner) nicht. */
-    fun isTemp(i: Item) = !i.isImage && (tmp.any { i.path.startsWith(it) } || "/scratchpad/" in i.path)
+    private val PICTURE = Regex("(?i).*\\.(png|jpe?g|gif|bmp|webp|svg)$")
+    // Bilder (auch von Claude im Scratchpad erzeugte) sind nie Temp: die will man ansehen (Nutzer 2026-12-17).
+    fun isTemp(i: Item) = !i.isImage && !PICTURE.matches(i.path) &&
+        (tmp.any { i.path.startsWith(it) } || "/scratchpad/" in i.path)
 
     fun collect(entries: List<TranscriptEntry>, base: String?): List<Item> {
         val home = System.getProperty("user.home")

@@ -79,6 +79,20 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.18.0</h3>
+            <ul>
+              <li>Session tab: <b>React</b> next to <b>Copy message</b> under Claude's last answer opens a small emoji picker
+                  (👍 👎 ❤️ ❓ 🤷, your recent ones and more). The emoji goes to Claude as your next prompt. Prompts made of
+                  only emojis are shown large.</li>
+              <li>Session tab header: Files, Interrupt, Show Terminal and Resume are now framed icon buttons with tooltips;
+                  the file count sits in the folder button.</li>
+              <li>Files sidebar: images Claude creates in its scratchpad or a temp folder are no longer hidden as temp
+                  files.</li>
+              <li>Fix: indented prompts (pasted XML, code) kept their indentation only in the terminal - the session tab
+                  now shows it too.</li>
+              <li>Fix: a prompt starting with a tag (e.g. pasted XML) never showed up in the session tab and stayed
+                  "Queued".</li>
+            </ul>
             <h3>1.17.1</h3>
             <ul>
               <li>Fix: a long slash command sent from the session tab (e.g. <b>/compact</b> with instructions) did not run -

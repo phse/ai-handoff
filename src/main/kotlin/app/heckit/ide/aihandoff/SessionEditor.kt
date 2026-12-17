@@ -23,6 +23,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
+import com.intellij.icons.AllIcons
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -1086,7 +1087,9 @@ class Transcript(val path: String) {
         // Spätes Ergebnis einer Handoff-Karte ("Result of h1, which you handed over …"): kein getippter Prompt, sondern eine
         // Aktion an einer Karte - als eigener, eingeklappter Block statt als Sprechblase mit der ganzen Ausgabe (2026-12-03).
         CARD_RESULT.find(text)?.let { m -> return cardEntry(m.groupValues[1], text.substring(m.range.last + 1).trim()) }
-        if (text.startsWith("<")) return null
+        // Interne Blöcke von Claude Code (<system-reminder>, <task-notification>, <bash-input> …) haben Namen mit Binde- oder Unterstrich (<ide_opened_file>).
+        // Vorher fiel jeder Prompt mit "<" am Anfang weg - eingefügtes XML (<soapenv:Envelope …>) blieb ewig "Queued" (2026-12-17).
+        if (INTERNAL_TAG.containsMatchIn(text)) return null
         return TranscriptEntry(TranscriptEntry.Kind.USER, text)
     }
 
@@ -1198,6 +1201,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 return@addHyperlinkListener
             }
             if (link.startsWith(REWIND_LINK)) { rewind(link.removePrefix(REWIND_LINK)); return@addHyperlinkListener }
+            if (link.startsWith(REACT_LINK)) {
+                val at = (e.inputEvent as? java.awt.event.MouseEvent)?.point ?: java.awt.Point(0, 0)
+                ReactionPopup.show(this, at) { emoji -> react(emoji) }
+                return@addHyperlinkListener
+            }
             if (link == LOCAL_CLOSE) { localCard = null; renderTranscript(force = false); return@addHyperlinkListener }
             if (link.startsWith(LOCAL_TERM)) { localCard = null; renderTranscript(force = false); runCommand(link.removePrefix(LOCAL_TERM), card = false); return@addHyperlinkListener }
             if (link.startsWith(COPY_LINK)) {
@@ -1239,7 +1247,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
                     href?.startsWith(REWIND_LINK) == true -> "Rewind to before this prompt…"
                     href?.startsWith(LOCAL_TERM) == true -> "Open Claude Code's own dialog in the terminal"
                     href == null || href.startsWith(STEPS_LINK) || href.startsWith(TOOL_LINK) || href == MORE_LINK ||
-                        href.startsWith(COPY_LINK) || href == LOCAL_CLOSE -> null
+                        href.startsWith(COPY_LINK) || href.startsWith(REACT_LINK) || href == LOCAL_CLOSE -> null
                     // Datei-/Ordner-Links: Pfad zeigen; das Dateisystem nur abfragen, wenn sich der Link ändert.
                     else -> if (href == tipHref) tipText else SessionLinks.pathTip(project, href, baseDir()).also { tipHref = href; tipText = it }
                 }
@@ -1316,10 +1324,13 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val doc = pane.document as? javax.swing.text.html.HTMLDocument ?: run { copyAreas = emptyList(); return }
         val names = HashMap<String, Int>()
         val links = mutableListOf<Triple<String, Int, Int>>()
+        var react: Int? = null // „React“ steht in derselben Zeile vor „Copy message“ und erscheint mit ihm
         val it = doc.getIterator(javax.swing.text.html.HTML.Tag.A)
         while (it.isValid) {
             val a = it.attributes
             (a?.getAttribute(javax.swing.text.html.HTML.Attribute.NAME) as? String)?.let { n -> names[n] = it.startOffset }
+            (a?.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String)?.takeIf { h -> h.startsWith(REACT_LINK) }
+                ?.let { _ -> react = it.startOffset }
             (a?.getAttribute(javax.swing.text.html.HTML.Attribute.HREF) as? String)?.takeIf { h -> h.startsWith(COPY_LINK) && !h.startsWith(COPY_LINK + "k") } // k…: immer sichtbar (Karten-Block)
                 ?.let { h -> links += Triple(h.removePrefix(COPY_LINK), it.startOffset, it.endOffset) }
             it.next()
@@ -1331,7 +1342,10 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         walk(doc.defaultRootElement)
         copyAreas = links.map { (id, start, end) ->
-            if (id.startsWith("m")) CopyArea(names["e" + id.removePrefix("m")] ?: start, end, start, end)
+            if (id.startsWith("m")) {
+                val from = react?.takeIf { r -> r < start && start - r < 20 } ?: start
+                CopyArea(names["e" + id.removePrefix("m")] ?: from, end, from, end)
+            }
             else CopyArea(start, pres.firstOrNull { p -> p.first >= end }?.let { p -> p.last + 1 } ?: end, start, end)
         }
         updateCopyHover(copyMouse)
@@ -1470,7 +1484,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         horizontalAlignment = javax.swing.SwingConstants.CENTER
         border = JBUI.Borders.emptyLeft(12)
     }
-    private val headerLinks = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(12), 0)).apply { isOpaque = false }
+    private val headerLinks = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply { isOpaque = false }
     // Links und Status bekommen ihre volle Breite, die Mitte (Pfad, dann Limits) den Rest - BorderLayout.WEST mit Status und
     // Pfad überlagerte bei schmalem Reiter die Links (2026-11-15).
     private val header = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
@@ -2223,7 +2237,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
     init {
         refresh()
         // ⌘C auf einer Markierung im Verlauf: Markdown statt dargestelltem Text; "⧉ Copy"-Links bleiben draußen.
-        MarkdownCopy.install(pane, this) { it.startsWith(COPY_LINK) || it.startsWith(REWIND_LINK) }
+        MarkdownCopy.install(pane, this) { it.startsWith(COPY_LINK) || it.startsWith(REWIND_LINK) || it.startsWith(REACT_LINK) }
         object : com.intellij.openapi.project.DumbAwareAction() {
             override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) = openSearch()
         }.registerCustomShortcutSet(com.intellij.openapi.actionSystem.CommonShortcuts.getFind(), root, this)
@@ -2602,11 +2616,65 @@ private class SessionEditor(private val project: Project, private val file: Sess
         return text
     }
 
+    /**
+     * Prompt als HTML mit erhaltener Einrückung: Swing-HTML kennt kein white-space: pre-wrap und schluckt Leerzeichen am
+     * Zeilenanfang und mehrfache Leerzeichen (eingefügtes XML/Code stand im Reiter linksbündig, 2026-12-17).
+     */
+    private fun promptHtml(text: String): String =
+        text.replace("\t", "    ").lines().joinToString("<br>") { line ->
+            StringUtil.escapeXmlEntities(line).replace(Regex("(?<= ) |^ ")) { "&nbsp;" }
+        }
+
+    /**
+     * Icon-Knopf, immer mit gefüllter Fläche und Rahmen, beim Hover dunkler (Nutzer 2026-12-17: Werkzeugleisten-Knopf und
+     * Darcula-"square" waren kaum als Knöpfe zu erkennen). [label]: Text neben dem Icon im Knopf (Dateizahl).
+     */
+    private fun headerButton(tooltip: String, icon: Icon, label: String? = null, action: () -> Unit): JComponent =
+        object : JBLabel(label.orEmpty(), icon, javax.swing.SwingConstants.CENTER) {
+            var hover = false
+            override fun paintComponent(g: java.awt.Graphics) {
+                val g2 = g.create() as java.awt.Graphics2D
+                g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                val arc = JBUI.scale(8).toFloat()
+                val r = java.awt.geom.RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
+                g2.color = if (hover) JBUI.CurrentTheme.ActionButton.pressedBackground() else JBUI.CurrentTheme.ActionButton.hoverBackground()
+                g2.fill(r)
+                g2.color = com.intellij.ui.JBColor.border()
+                g2.draw(r)
+                g2.dispose()
+                super.paintComponent(g)
+            }
+        }.apply {
+            toolTipText = tooltip
+            iconTextGap = JBUI.scale(4)
+            border = JBUI.Borders.empty(3, 6)
+            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+            addMouseListener(object : java.awt.event.MouseAdapter() {
+                override fun mouseEntered(e: java.awt.event.MouseEvent) { hover = true; repaint() }
+                override fun mouseExited(e: java.awt.event.MouseEvent) { hover = false; repaint() }
+                override fun mouseClicked(e: java.awt.event.MouseEvent) { action() }
+            })
+        }
+
+    /** Prompt aus höchstens drei Emojis (samt Hautton, Variante, ZWJ-Folgen), sonst nichts. */
+    private fun emojiOnly(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || t.codePointCount(0, t.length) > 12) return false
+        var base = 0
+        for (cp in t.codePoints()) when {
+            cp == 0xFE0F || cp == 0x200D || cp in 0x1F3FB..0x1F3FF -> {}
+            Character.getType(cp) == Character.OTHER_SYMBOL.toInt() -> base++
+            else -> return false
+        }
+        return base in 1..3
+    }
+
     private fun appendEntry(html: StringBuilder, e: TranscriptEntry, key: Int) {
         when (e.kind) {
             // Uhrzeit oben rechts in der Sprechblase: Swing-HTML kennt kein float/position, darum eine Tabelle.
             TranscriptEntry.Kind.USER -> {
-                val prompt = StringUtil.escapeXmlEntities(e.text).replace("\n", "<br>")
+                // Nur Emojis (Reaktion per „React“ oder getippt): groß wie in Chat-Apps (Nutzer 2026-12-17).
+                val prompt = if (emojiOnly(e.text)) "<font size=\"+4\">" + StringUtil.escapeXmlEntities(e.text.trim()) + "</font>" else promptHtml(e.text)
                 val t = timeHtml(e.time)
                 html.append("<div class=\"user\">")
                 if (t.isEmpty()) html.append(prompt)
@@ -2629,7 +2697,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 }
                 html.append(body)
                 copyTexts["m$key"] = e.text
-                html.append(copyLink("m$key", "Copy message"))
+                html.append(if (key == reactKey) copyLink("m$key", "Copy message").replace("<a class=\"copy\"",
+                    "<a class=\"copy\" href=\"$REACT_LINK$key\">☺ React</a>&nbsp;&nbsp;&nbsp;<a class=\"copy\"")
+                else copyLink("m$key", "Copy message"))
             }
             TranscriptEntry.Kind.TOOL -> toolHtml(html, e, key)
             TranscriptEntry.Kind.CARD -> cardHtml(html, e, key)
@@ -2702,6 +2772,27 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
     }
 
+    /** Nachricht, unter der „React“ steht: die letzte Antwort, solange danach kein Prompt kam (außer /effort, /model, /focus). */
+    private var reactKey = -1
+
+    private fun reactTarget(t: Transcript): Int {
+        if (file.tab == null || !terminalOpen || file.logOnly) return -1
+        val last = t.entries.indexOfLast { it.kind == TranscriptEntry.Kind.ASSISTANT }
+        if (last < 0) return -1
+        fun counts(text: String) = settingCommand(text) == null && !isRemoteControl(text)
+        if (t.entries.drop(last + 1).any { it.kind == TranscriptEntry.Kind.USER && counts(it.text) }) return -1
+        if (pending.any { counts(it) }) return -1
+        return last
+    }
+
+    /** Reaktion aus „React“ als Prompt schicken; ein angefangener Text im Feld bleibt stehen. */
+    private fun react(emoji: String) {
+        val draft = input.text
+        input.text = emoji
+        send()
+        if (draft.isNotBlank()) input.text = draft
+    }
+
     private fun renderTranscript(force: Boolean) {
         val t = transcript ?: return
         val bar = scroll.verticalScrollBar
@@ -2713,6 +2804,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             html.append("<p class=\"note\">$n earlier entries not shown · <a href=\"$MORE_LINK\">Show ${minOf(n, MAX_ENTRIES)} more</a></p>")
         }
         if (shown.isEmpty()) html.append("<p class=\"note\">No messages yet.</p>")
+        reactKey = reactTarget(t)
         // Aufeinanderfolgende Werkzeug-Schritte eingeklappt: eine Zeile mit Anzahl und letztem Schritt, Klick klappt auf.
         val offset = t.entries.size - shown.size
         var i = 0
@@ -2791,7 +2883,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         sentNow.retainAll(pending.toSet())
         startedIdle.retainAll(pending.toSet())
         applyEmptyText()
-        for (p in pending) html.append("<div class=\"user\"><span class=\"pending\">").append(StringUtil.escapeXmlEntities(p).replace("\n", "<br>"))
+        for (p in pending) html.append("<div class=\"user\"><span class=\"pending\">").append(promptHtml(p))
             .append(if (settingCommand(p) != null) "<br><i>Sent - Claude Code applies it right away.</i></span></div>"
                 else if (p in startedIdle) (if (p.startsWith("/")) "<br><i>Running…</i></span></div>" else "<br><i>Sent - Claude is on it.</i></span></div>")
                 else if (p in sentNow) "<br><i>Sent now - Claude stops its current step and reads it right away.</i></span></div>"
@@ -3115,15 +3207,19 @@ private class SessionEditor(private val project: Project, private val file: Sess
 
         headerLinks.removeAll()
         // Dateien der Session (von Claude und von dir) als Seitenleiste ein- und ausblenden.
-        if (attached.isNotEmpty()) headerLinks.add(ActionLink(if (filesOpen) "Hide Files" else "Files (${filesPanel.count})") { toggleFiles() })
+        // Kopfzeile als Icon-Knöpfe mit Tooltip statt Textlinks (Nutzer 2026-12-17); die Dateizahl steht neben dem Ordner.
+        if (attached.isNotEmpty()) {
+            headerLinks.add(headerButton(if (filesOpen) "Hide Files" else "Show Files (${filesPanel.count})", AllIcons.Nodes.Folder,
+                filesPanel.count.toString()) { toggleFiles() })
+        }
         if (tab != null && terminal) {
-            if (working != null) headerLinks.add(ActionLink("Interrupt (Esc)") { SessionTerminals.keys(project, tab, "\u001b") })
-            headerLinks.add(ActionLink("Show Terminal") { SessionTerminals.show(project, tab) })
+            if (working != null) headerLinks.add(headerButton("Interrupt (Esc)", AllIcons.Actions.Suspend) { SessionTerminals.keys(project, tab, "\u001b") })
+            headerLinks.add(headerButton("Show Terminal", AllIcons.Debugger.Console) { SessionTerminals.show(project, tab) })
         }
         // Session läuft nicht mehr (Terminal zu, IDE neu gestartet): im neuen Terminal fortsetzen.
         // Läuft sie doch noch anderswo (z. B. iTerm), entstünde ein zweiter Strang - deshalb nur, wenn nicht gerade gearbeitet wird.
         resumable = !terminal && id != null && working == null && !wasSent && SessionTerminals.available
-        if (resumable && !file.logOnly) headerLinks.add(ActionLink("Resume in Terminal") { resumeHere(id!!) })
+        if (resumable && !file.logOnly) headerLinks.add(headerButton("Resume in Terminal", AllIcons.Actions.Execute) { resumeHere(id!!) })
         headerLinks.revalidate(); headerLinks.repaint()
 
         question.removeAll()
@@ -3331,6 +3427,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         private const val RUN_LINK = "handoff-run:"
         private const val REWIND_LINK = "handoff-rewind:"
         private const val COPY_LINK = "handoff-copy:"
+        private const val REACT_LINK = "handoff-react:"
         private const val LOCAL_LINK = "handoff-local"
         private const val LOCAL_CLOSE = "handoff-local-close"
         private const val LOCAL_TERM = "handoff-local-term:"
@@ -3349,6 +3446,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
     // Der Timer startet erst hier, am Ende des Konstruktors: refresh() nutzt Felder, die weiter unten in der Klasse stehen.
     init { timer.start() }
 }
+
+/** Interne Blöcke von Claude Code am Anfang einer Nutzer-Nachricht (siehe userText). */
+private val INTERNAL_TAG = Regex("""^<[a-z]+([-_][a-z]+)+[\s>]""")
 
 private val PASTED = Regex("""</?pasted_content id="[0-9a-f]{4}">\n?""")
 
