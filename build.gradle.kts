@@ -79,6 +79,12 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.18.1</h3>
+            <ul>
+              <li>Session tab: <b>/advisor</b> is suggested when you type a slash command, and the status line tooltip
+                  shows the advisor model.</li>
+              <li>Fix: <b>/rename</b> sent while Claude was working stayed "Queued" in the session tab.</li>
+            </ul>
             <h3>1.18.0</h3>
             <ul>
               <li>Session tab: <b>React</b> next to <b>Copy message</b> under Claude's last answer opens a small emoji picker

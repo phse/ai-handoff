@@ -183,7 +183,7 @@ object SlashCommands {
         "voice" to "Set up voice input", "autocompact" to "Set when to compact automatically", "goal" to "Set a goal for the session",
         "import" to "Import settings from another tool", "plan" to "Plan mode", "output-style" to "Choose the output style",
         "branch" to "Branch the conversation", "fork" to "Fork the session", "background" to "Run a prompt in the background",
-        "debug" to "Debug an issue", "feedback" to "Send feedback",
+        "debug" to "Debug an issue", "feedback" to "Send feedback", "advisor" to "Choose a stronger model to consult",
     ).map { (n, d) -> SlashCommand(n, d, "built-in", SlashArguments.hints[n].orEmpty()) }
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SlashCommand>>>()

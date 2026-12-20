@@ -790,6 +790,12 @@ class Transcript(val path: String) {
         private set
     @Volatile var apiEffort: String? = null
         private set
+    /**
+     * Advisor-Modell (/advisor) der letzten Antwort: Claude Code schreibt es als `advisorModel` an jede Assistenten-Zeile,
+     * solange ein Advisor an ist (2.1.351, 2026-12-17 im Protokoll gesehen). Fehlt das Feld, ist keiner an.
+     */
+    @Volatile var advisorModel: String? = null
+        private set
     /** Letzter Werkzeugaufruf ungekürzt (Name und Befehl bzw. Datei) - zeigt bei einer Freigabe, worum es geht. */
     var lastTool: String? = null
         private set
@@ -843,9 +849,9 @@ class Transcript(val path: String) {
         val end = bytes.lastIndexOf('\n'.code.toByte())
         if (end < 0) return false
         offset += end + 1
-        val before = listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort)
+        val before = listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel)
         String(bytes, 0, end, Charsets.UTF_8).lineSequence().forEach { line -> if (line.isNotBlank()) runCatching { parse(JsonParser.parseString(line).asJsonObject) } }
-        return listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort) != before
+        return listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel) != before
     }
 
     private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString
@@ -921,6 +927,7 @@ class Transcript(val path: String) {
                 images(content)
             }
             "assistant" -> {
+                advisorModel = o.str("advisorModel")
                 val content = o.getAsJsonObject("message")?.get("content")?.takeIf { it.isJsonArray } ?: return
                 content.asJsonArray.forEach { item ->
                     val c = item.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
@@ -1524,6 +1531,10 @@ private class SessionEditor(private val project: Project, private val file: Sess
 
     private val statusBySession get() = SessionEditors.statusBySession
 
+    /** "claude-opus-5-5" → "Opus 5.5"; Unbekanntes unverändert. */
+    private fun modelName(id: String): String =
+        Regex("^claude-([a-z]+)-(\\d+)-(\\d+)").find(id)?.destructured?.let { (n, a, b) -> n.replaceFirstChar { it.uppercase() } + " $a.$b" } ?: id
+
     private fun updateLimits(id: String?) {
         val now = System.currentTimeMillis()
         if (now - limitsReadAt < 5000) return
@@ -1552,6 +1563,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
             val effort = str("effort", "level")
             model?.let { parts += it }
             model?.let { m -> tips += row("Model", "", StringUtil.escapeXmlEntities(m + (effort?.let { ", effort $it" } ?: ""))) }
+            // Advisor steht nicht in statusline.json, nur im Protokoll an jeder Antwort.
+            transcript?.advisorModel?.let { tips += row("Advisor", "", StringUtil.escapeXmlEntities(modelName(it))) }
             str("context_window", "used_percentage")?.toDoubleOrNull()?.let { pct ->
                 parts += "Context ${pct.toInt()} %"
                 val used = str("context_window", "total_input_tokens")?.toLongOrNull()
@@ -2866,6 +2879,12 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         // /remote-control steht nie als Prompt im Protokoll, sobald es während der Arbeit läuft - nur als bridge_status.
         if (t.bridgeStatus > bridgeBase) { pending.removeAll { isRemoteControl(it) }; bridgeBase = t.bridgeStatus }
+        // /rename während der Arbeit: Claude Code schreibt nur "custom-title", keinen Prompt und kein local_command - der
+        // Befehl blieb im Tab ewig "Queued" (2026-12-17, per Protokoll belegt). Gelaufen, sobald der Titel den Namen trägt.
+        pending.removeAll { p ->
+            val name = p.trim().takeIf { it.startsWith("/rename ") }?.substringAfter(' ')?.trim()
+            !name.isNullOrEmpty() && t.title == name
+        }
         // /effort und /model: gelaufen, sobald eine API-Anfrage den Wert trägt - frühere gleiche Befehle sind damit überholt.
         for (name in listOf("effort", "model")) {
             val last = pending.indexOfLast { settingCommand(it) == name && settingApplied(it, t) }
