@@ -666,7 +666,8 @@ internal class HandoffPanel(private val project: Project, private val compact: B
         addHyperlinkListener { e ->
             if (e.eventType != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
             val link = e.description ?: e.url?.toString() ?: return@addHyperlinkListener
-            SessionLinks.open(project, link, project.basePath)
+            // Datei fehlt: Hinweis an der Stelle des Klicks statt gar keiner Rückmeldung.
+            if (SessionLinks.open(project, link, project.basePath) != null) SessionLinks.showMissing(SessionLinks.clickPoint(this, e), link, project.basePath)
         }
     }
 

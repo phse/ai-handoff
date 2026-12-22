@@ -80,6 +80,8 @@ object ScreenshotMaker {
 
         val service = HandoffService.getInstance(project)
         if (System.getProperty("handoff.screenshots.only") == "cards") { cards(project, frame, tw, service, base, out); return }
+        // Prüfbild des Kopfzeilen-Overlays in hellem und dunklem Theme (keine Marketplace-Bilder).
+        if (System.getProperty("handoff.screenshots.only") == "overlay") { sessionScene(project, base, out, tw, frame, overlay = true); return }
 
         // 1: Befehle und Bildauswahl
         val images = listOf("a-rounded.png", "b-pill.png", "c-square.png").map { File(base, "design/$it").path }
@@ -123,7 +125,7 @@ object ScreenshotMaker {
             val image = BufferedImage((w.width * SCALE).toInt(), (w.height * SCALE).toInt(), BufferedImage.TYPE_INT_ARGB)
             val g = image.createGraphics(); g.scale(SCALE, SCALE)
             (w as RootPaneContainer).rootPane.paint(g); g.dispose()
-            ImageIO.write(image, "png", File(out, "05-viewer.png"))
+            ImageIO.write(image, "png", File(out, "06-viewer.png"))
         }
         edt { dialog?.close(1) }
         Thread.sleep(1000)
@@ -136,7 +138,7 @@ object ScreenshotMaker {
             memory.expand("f:" + File(base, "CLAUDE.md").path)
         }
         Thread.sleep(3000)
-        shot(frame, File(out, "06-memory.png"))
+        shot(frame, File(out, "07-memory.png"))
 
         // 4: Usage
         val usage = edt { tw.contentManager.contents[3].component as UsagePanel }
@@ -145,7 +147,7 @@ object ScreenshotMaker {
             usage.refresh()
         }
         Thread.sleep(3000)
-        shot(frame, File(out, "07-usage.png"))
+        shot(frame, File(out, "08-usage.png"))
 
         // Sessions-Übersicht: drei Sessions im Projekt (wartet, arbeitet, fertig)
         sessionsScene(project, base, out, tw, frame)
@@ -168,7 +170,7 @@ object ScreenshotMaker {
             tw.contentManager.setSelectedContent(tw.contentManager.contents[0])
         }
         Thread.sleep(4000)
-        shot(frame, File(out, "09-sequence.png"))
+        shot(frame, File(out, "10-sequence.png"))
         waitingFile.delete(); listenFile.delete()
         Thread.sleep(2500)
 
@@ -193,10 +195,10 @@ object ScreenshotMaker {
             tw.contentManager.setSelectedContent(tw.contentManager.contents[0])
         }
         Thread.sleep(2500)
-        shot(frame, File(out, "10-ask.png"))
+        shot(frame, File(out, "11-ask.png"))
 
         // 7b: Prüfliste und Geheimnis
-        cards(project, frame, tw, service, base, out, "11-checklist.png")
+        cards(project, frame, tw, service, base, out, "12-checklist.png")
 
         // 8: Handoff Tools (Dialog als eigenes Bild)
         var tools: app.heckit.ide.aihandoff.ToolsDialog? = null
@@ -213,7 +215,7 @@ object ScreenshotMaker {
             val image = BufferedImage((w.width * SCALE).toInt(), (w.height * SCALE).toInt(), BufferedImage.TYPE_INT_ARGB)
             val g = image.createGraphics(); g.scale(SCALE, SCALE)
             (w as RootPaneContainer).rootPane.paint(g); g.dispose()
-            ImageIO.write(image, "png", File(out, "12-tools.png"))
+            ImageIO.write(image, "png", File(out, "13-tools.png"))
         }
         edt { tools?.close(1) }
         Thread.sleep(1000)
@@ -260,7 +262,7 @@ object ScreenshotMaker {
                 } ?: log.warn("Handoff: no diff editor for the hover")
         }
         Thread.sleep(1000)
-        shot(frame, File(out, "08-review.png"))
+        shot(frame, File(out, "09-review.png"))
         log.warn("Handoff: screenshots written to $out")
     }
 
@@ -315,11 +317,11 @@ object ScreenshotMaker {
             // Den Fehlschlag aufklappen: ein Werkzeugschritt mit Ein- und Ausgabe.
             com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor?.component?.let { root ->
                 com.intellij.util.ui.UIUtil.findComponentsOfType(root, com.intellij.ui.components.JBLabel::class.java)
-                    .filter { it.text.orEmpty().contains("Week") }.forEach { it.text = "5h 38 %  ·  Week 71 %"; it.foreground = app.heckit.ide.aihandoff.UsageBars.color(71.0) }
+                    .filter { it.text.orEmpty().contains("Week") }.forEach { it.text = "Opus 5.6 · high  ·  Context 42 %  ·  5h 38 %  ·  Week 71 %"; it.foreground = app.heckit.ide.aihandoff.UsageBars.color(71.0) }
             }
         }
         Thread.sleep(800)
-        shot(frame, File(out, "04-session-log.png"))
+        shot(frame, File(out, "05-session-log.png"))
         edt {
             com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).let { m -> m.openFiles.forEach(m::closeFile) }
             ToolWindowManager.getInstance(project).getToolWindow("Project")?.hide()
@@ -329,7 +331,7 @@ object ScreenshotMaker {
         Thread.sleep(1000)
     }
 
-    private fun sessionScene(project: Project, base: File, out: File, tw: com.intellij.openapi.wm.ToolWindow, frame: JFrame) {
+    private fun sessionScene(project: Project, base: File, out: File, tw: com.intellij.openapi.wm.ToolWindow, frame: JFrame, overlay: Boolean = false) {
         val id = "handoff-demo-session"
         val dir = File(System.getProperty("user.home"), ".claude/projects/" + base.absolutePath.replace(Regex("[^A-Za-z0-9]"), "-")).apply { mkdirs() }
         val transcript = File(dir, "$id.jsonl")
@@ -358,6 +360,10 @@ object ScreenshotMaker {
         }.toString()
         val files = listOf(File(waiting, "$id.info").apply { writeText(hook) }, File(waiting, "$id.json").apply { writeText(hook) },
             File(waiting, "$id.listen").apply { writeText("0") })
+        // Modell, Effort und Kontext wie aus statusline.json (Kopfzeile und ihr Overlay).
+        app.heckit.ide.aihandoff.SessionEditors.statusBySession[id] = com.google.gson.JsonParser.parseString(
+            """{"session_id":"$id","model":{"id":"claude-opus-5-6","display_name":"Opus 5.6"},"effort":{"level":"high"},""" +
+            """"context_window":{"used_percentage":42,"total_input_tokens":84000,"context_window_size":200000}}""").asJsonObject
         val service = HandoffService.getInstance(project)
         edt {
             service.proposals.clear()
@@ -385,7 +391,7 @@ object ScreenshotMaker {
         edt {
             com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor?.component?.let { root ->
                 com.intellij.util.ui.UIUtil.findComponentsOfType(root, com.intellij.ui.components.JBLabel::class.java)
-                    .filter { it.text.orEmpty().contains("Week") }.forEach { it.text = "5h 38 %  ·  Week 71 %"; it.foreground = app.heckit.ide.aihandoff.UsageBars.color(71.0) }
+                    .filter { it.text.orEmpty().contains("Week") }.forEach { it.text = "Opus 5.6 · high  ·  Context 42 %  ·  5h 38 %  ·  Week 71 %"; it.foreground = app.heckit.ide.aihandoff.UsageBars.color(71.0) }
                 // Wie eine Session aus "New Claude Session" (in der Sandbox läuft keine): ohne Resume, Hinweis fürs Terminal.
                 com.intellij.util.ui.UIUtil.findComponentsOfType(root, com.intellij.ui.components.ActionLink::class.java)
                     .filter { it.text.orEmpty().startsWith("Resume") }.forEach { it.isVisible = false }
@@ -401,7 +407,58 @@ object ScreenshotMaker {
                 .getNotificationsOfType(com.intellij.notification.Notification::class.java, project).forEach { it.expire() }
         }
         Thread.sleep(500)
+        fun openOverlay() = edt {
+                val root = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor?.component
+                val header = root?.let { com.intellij.util.ui.UIUtil.findComponentsOfType(it, javax.swing.JComponent::class.java) }
+                    ?.firstOrNull { it.getClientProperty(app.heckit.ide.aihandoff.HeaderOverlay.PROPERTY) != null }
+                (header?.getClientProperty(app.heckit.ide.aihandoff.HeaderOverlay.PROPERTY) as? app.heckit.ide.aihandoff.HeaderOverlay)
+                    ?.let { o -> o.close(); o.openAt(header.width / 2) }
+        }
+        if (overlay) {
+            Thread.sleep(5500) // updateLimits liest höchstens alle 5 s
+            openOverlay(); Thread.sleep(800)
+            shot(frame, File(out, "overlay-1.png"))
+            val laf = com.intellij.ide.ui.LafManager.getInstance()
+            val before = edt { laf.currentUIThemeLookAndFeel }
+            val other = edt { laf.installedThemes.firstOrNull { it.isDark != before?.isDark && !it.name.contains("High", true) } }
+            if (other != null) {
+                // Overlay vor dem Wechsel schließen - so wie beim Nutzer (Handtest 73.9: offen gewechselt fiel der Fehler nicht auf).
+                edt {
+                    val root = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor?.component
+                    root?.let { com.intellij.util.ui.UIUtil.findComponentsOfType(it, javax.swing.JComponent::class.java) }
+                        ?.firstNotNullOfOrNull { it.getClientProperty(app.heckit.ide.aihandoff.HeaderOverlay.PROPERTY) as? app.heckit.ide.aihandoff.HeaderOverlay }?.close()
+                }
+                Thread.sleep(500)
+                edt { laf.setCurrentLookAndFeel(other, true); laf.updateUI() }
+                Thread.sleep(2500)
+                openOverlay(); Thread.sleep(800)
+                shot(frame, File(out, "overlay-2.png"))
+                edt { if (before != null) { laf.setCurrentLookAndFeel(before, true); laf.updateUI() } }
+            }
+            // Balloon zu einem Link auf eine fehlende Datei (Scratchpad und Projektordner).
+            for ((i, link) in listOf("/private/tmp/claude-501/s/1/scratchpad/beispiel.png", "${base.path}/docs/renamed-later.md").withIndex()) {
+                edt {
+                    val root = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor!!.component
+                    app.heckit.ide.aihandoff.SessionLinks.showMissing(com.intellij.ui.awt.RelativePoint(root, java.awt.Point(320, 300)), link, base.path)
+                }
+                Thread.sleep(800)
+                shot(frame, File(out, "missing-${i + 1}.png"))
+                edt { com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().let { } ; frame.rootPane.dispatchEvent(java.awt.event.KeyEvent(frame.rootPane, java.awt.event.KeyEvent.KEY_PRESSED, 0, 0, java.awt.event.KeyEvent.VK_ESCAPE, java.awt.event.KeyEvent.CHAR_UNDEFINED)) }
+                Thread.sleep(500)
+            }
+            edt { app.heckit.ide.aihandoff.SessionEditors.closeAll(project) }
+            return
+        }
         shot(frame, File(out, "02-session.png"))
+        // 3: Overlay der Kopfzeile mit Modell- und Effort-Wahl (1.19.0).
+        Thread.sleep(5500) // updateLimits liest höchstens alle 5 s
+        openOverlay(); Thread.sleep(800)
+        shot(frame, File(out, "03-overlay.png"))
+        edt {
+            val root = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor?.component
+            root?.let { com.intellij.util.ui.UIUtil.findComponentsOfType(it, javax.swing.JComponent::class.java) }
+                ?.firstNotNullOfOrNull { it.getClientProperty(app.heckit.ide.aihandoff.HeaderOverlay.PROPERTY) as? app.heckit.ide.aihandoff.HeaderOverlay }?.close()
+        }
         edt {
             com.intellij.ide.util.PropertiesComponent.getInstance().setValue("handoff.files.open", false, false)
             app.heckit.ide.aihandoff.SessionEditors.closeAll(project)
@@ -484,7 +541,7 @@ object ScreenshotMaker {
                 .forEach { l -> fixed.removeFirstOrNull()?.let { t -> l.text = l.text.replace(Regex("since \\d\\d:\\d\\d"), "since $t") } }
         }
         Thread.sleep(500)
-        shot(frame, File(out, "03-sessions.png"))
+        shot(frame, File(out, "04-sessions.png"))
         written.forEach { it.delete() }
         runCatching { kotlinx.coroutines.runBlocking { tasks.end(shipping.id) } }
         edt {

@@ -79,6 +79,20 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.19.0</h3>
+            <ul>
+              <li>Session tab header: hover anywhere on it for an overlay with the model (large) and effort, the folder as a
+                  link, context and plan limits as bars. Choose the model and effort right there - Handoff sends
+                  <b>/model</b> or <b>/effort</b> to the session. The header itself shows model and effort.</li>
+              <li>If Claude Code asks in the terminal (e.g. to confirm a model switch), the terminal comes to the front and
+                  prompts wait instead of landing in that question.</li>
+              <li>Header and overlay show a model or effort set with /model or /effort at once, not only after the next
+                  answer. <b>/model</b> also suggests Opus 5.6 and Sonnet 5.6 by name.</li>
+              <li>Hover the time of a prompt to see its full date.</li>
+              <li>Links to files that no longer exist (e.g. cleared temp files) show why in a balloon, with
+                  <b>Copy Path</b> and <b>Reveal Folder</b> - also in the link's context menu.</li>
+              <li>Fix: copying an indented prompt pasted non-breaking spaces instead of spaces.</li>
+            </ul>
             <h3>1.18.1</h3>
             <ul>
               <li>Session tab: <b>/advisor</b> is suggested when you type a slash command, and the status line tooltip

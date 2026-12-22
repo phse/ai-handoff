@@ -287,7 +287,7 @@ in a terminal tab in the background and opens the session in an editor tab:
   opens as this readable view instead of raw JSON; **Text** at the bottom of the editor shows the file itself, **Resume in
   New Tab** continues the session.
 - The tab is named after the session ("New Session" until Claude Code gives it a title). The header shows the
-  session's folder (click to reveal it), the tab's tooltip too; after `/cd` it follows the new folder.
+  session's folder, the tab's tooltip too; after `/cd` it follows the new folder.
 - At the bottom, a field for your prompt: **Enter** sends it, **Shift+Enter** adds a line. It goes to the terminal as
   if you had typed it, so slash commands like `/clear` or `/compact` work too. After `/clear` the tab follows the new
   session.
@@ -337,10 +337,19 @@ in a terminal tab in the background and opens the session in an editor tab:
 - Slash commands Claude suggests (on their own line or in backticks, e.g. `/compact …` or a skill) become links, also
   lines in code blocks: **▶** runs the command right away, a click on the command (with ↗) puts it into the prompt
   field without sending it.
-- Hover the header for everything at once: status, folder, model and effort, and context use and each plan limit as a
-  bar - green, yellow from 60 %, red from 85 % - with reset time and time left.
-- The header shows your plan limits (5 hours, week) and, for the session that last updated the status line, model and
-  context use; the text turns yellow or red as they fill up. Needs **Show Plan Limits…** from the Usage tab to be set up.
+- Hover the header (anywhere but the buttons on the right) for an overlay with everything at once: model and effort,
+  status, the folder (click to reveal it), and context use and each plan limit as a bar - green, yellow from 60 %, red
+  from 85 % - with reset time and time left. It stays open while you move into it.
+- Choose the **Model** (Default, Fable, Opus, Sonnet, Haiku, Opus Plan) and **Effort** (low to max) in the overlay: Handoff
+  sends `/model …` or `/effort …` to the session. The chosen value shows at once. If Claude Code asks to confirm the
+  switch, the terminal comes to the front. Only for sessions started here, and not while Claude waits for your answer.
+- The header shows model and effort, your plan limits (5 hours, week) and context use; the text turns yellow or red as
+  they fill up. Plan limits need **Show Plan Limits…** from the Usage tab to be set up.
+- Hover the time of a prompt to see its full date.
+- When Claude Code asks something in the terminal itself (e.g. to confirm a model switch), the header says so; prompts
+  wait and the terminal comes to the front instead of the text landing in that question.
+- A link to a file that no longer exists (e.g. a cleared temp or scratchpad file) shows a balloon with the reason and
+  the full path, **Copy Path** and **Reveal Folder** - also in the link's context menu.
 - The folder button with the number of files in the header opens a sidebar with every file of the session as a card with a preview: what Claude
   wrote, edited or linked, and what you attached (@, pasted images, paths in the prompt) - each file once, newest first.
   Filter by **All / Claude / You** and by type (**Images**, **Text & code**, **Other**); temp files are hidden unless

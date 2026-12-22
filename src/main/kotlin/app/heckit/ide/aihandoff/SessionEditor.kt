@@ -537,16 +537,92 @@ object SessionLinks {
     private val CODE = Regex("<code>([^<]{2,300})</code>")
     private val WITH_LINE = Regex("""^(.+?)(?::(\d+)(?::\d+)?|#L(\d+))?$""")
 
-    fun open(project: Project, link: String, base: String?) {
+    /**
+     * Link öffnen. Rückgabe: Hinweis für den Nutzer, wenn nichts passiert ist (Datei gibt es nicht mehr) - bisher blieb der
+     * Klick ohne jede Rückmeldung, etwa bei Bildern aus dem Scratchpad, das nachts geleert wird (2026-12-22).
+     */
+    fun open(project: Project, link: String, base: String?): String? {
         when {
             link.startsWith("settings:") -> com.intellij.openapi.options.ShowSettingsUtil.getInstance()
                 .showSettingsDialog(project, urlDecode(link.removePrefix("settings:")))
             link.startsWith("action:") -> runAction(project, link.removePrefix("action:"))
             link.startsWith("handoff:") -> Actions.run(project, link.removePrefix("handoff:"))
             link.startsWith("http://") || link.startsWith("https://") || link.startsWith("mailto:") -> BrowserUtil.browse(link)
-            else -> if (!openFile(project, link.removePrefix("file://"), base)) openDir(project, link, base)
+            else -> {
+                if (openFile(project, link.removePrefix("file://"), base)) return null
+                if (fileOf(link, base) == null) return missing(link, base)
+                openDir(project, link, base)
+            }
         }
+        return null
     }
+
+    /**
+     * Hinweis zu einem Datei-Link, dessen Ziel fehlt: Name, wo gesucht wurde und - bei Scratchpad und anderen temporären
+     * Ordnern - warum es weg sein dürfte. Null, wenn es kein Datei-Link ist oder die Datei da ist.
+     */
+    fun missing(link: String, base: String?): String? {
+        val f = missingFile(link, base) ?: return null
+        return "${f.name} is no longer there" + if (isTemp(f)) " - it was in a temporary folder that gets cleared (restart, overnight)." else ": ${f.path}"
+    }
+
+    /** Ziel eines Datei-Links, das es nicht (mehr) gibt, als absoluter Pfad; null, wenn kein Datei-Link oder vorhanden. */
+    fun missingFile(link: String, base: String?): File? {
+        if (link.contains(":") && !link.startsWith("/") && !link.startsWith("~") && !link.startsWith("file:") && !Regex("^[^:]+:\\d+").containsMatchIn(link)) return null
+        if (fileOf(link, base) != null) return null
+        val raw = urlDecode(link.removePrefix("file://").trim()).let { WITH_LINE.matchEntire(it)?.groupValues?.get(1) ?: it }
+        val f = File(raw.replaceFirst(Regex("^~(?=/)"), System.getProperty("user.home"))).let { if (it.isAbsolute || base == null) it else File(base, raw) }
+        return f.absoluteFile.normalize()
+    }
+
+    private fun isTemp(f: File): Boolean {
+        val path = f.path
+        return path.contains("/scratchpad/") || path.startsWith("/tmp/") || path.startsWith("/private/tmp/") ||
+            path.startsWith("/private/var/folders/") || path.startsWith(System.getProperty("java.io.tmpdir").trimEnd('/') + "/")
+    }
+
+    /** Ordner der Datei gibt es noch: "Reveal Folder", sonst der nächste darüber (ein Name wie "s" sagte nichts, Prüfbild). */
+    private fun revealLabel(f: File, dir: File) = if (dir == f.parentFile) "Reveal Folder" else "Reveal Nearest Folder"
+
+    /** Nächster vorhandener Ordner über einer fehlenden Datei (dort lag sie; vielleicht wurde sie nur umbenannt). */
+    private fun existingParent(f: File): File? = generateSequence(f.parentFile) { it.parentFile }.firstOrNull { it.isDirectory }
+
+    /**
+     * Klick auf einen Link zu einer fehlenden Datei: Balloon direkt an der Klickstelle - der Tooltip kam zu spät, wer schneller
+     * klickte, sah nicht, warum nichts passiert (2026-12-22). Mit vollem Pfad, "Copy Path" (umbenannt oder verschoben? So weiß
+     * man, wo sie lag) und "Reveal Folder" für den nächsten vorhandenen Ordner darüber.
+     */
+    fun showMissing(at: com.intellij.ui.awt.RelativePoint, link: String, base: String?) {
+        val f = missingFile(link, base) ?: return
+        val esc = com.intellij.openapi.util.text.StringUtil::escapeXmlEntities
+        val parent = existingParent(f)
+        val reason = if (isTemp(f)) "<br>It was in a temporary folder that gets cleared (restart, overnight)." else ""
+        val actions = listOfNotNull("<a href=\"copy\">Copy Path</a>",
+            parent?.let { "<a href=\"reveal\">${revealLabel(f, it)}</a>" })
+        val html = "<b>${esc(f.name)}</b> is no longer there.$reason<br><code>${esc(f.path)}</code><br>" + actions.joinToString("&nbsp;&nbsp;&nbsp;")
+        var balloon: com.intellij.openapi.ui.popup.Balloon? = null
+        balloon = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
+            .createHtmlTextBalloonBuilder(html, com.intellij.icons.AllIcons.General.BalloonWarning,
+                com.intellij.openapi.ui.MessageType.WARNING.popupBackground) { e ->
+                if (e.eventType != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED) return@createHtmlTextBalloonBuilder
+                when (e.description) {
+                    "copy" -> com.intellij.openapi.ide.CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(f.path))
+                    "reveal" -> parent?.let { com.intellij.ide.actions.RevealFileAction.openDirectory(it) }
+                }
+                balloon?.hide()
+            }
+            .setHideOnClickOutside(true)
+            .setHideOnKeyOutside(true)
+            .setFadeoutTime(0)
+            .createBalloon()
+        balloon.show(at, com.intellij.openapi.ui.popup.Balloon.Position.above)
+    }
+
+    /** Stelle für [showMissing]: Mausklick, sonst Mausposition, sonst Mitte der Komponente. */
+    fun clickPoint(c: JComponent, e: javax.swing.event.HyperlinkEvent): com.intellij.ui.awt.RelativePoint =
+        (e.inputEvent as? java.awt.event.MouseEvent)?.let { com.intellij.ui.awt.RelativePoint(it) }
+            ?: c.mousePosition?.let { com.intellij.ui.awt.RelativePoint(c, it) }
+            ?: com.intellij.ui.awt.RelativePoint.getCenterOf(c)
 
     /**
      * Ordner-Link: im Projektfenster auswählen, liegt er außerhalb des Projekts, im Finder zeigen. Nie an den Browser geben -
@@ -724,7 +800,11 @@ object SessionLinks {
                 group.add(act("Open in Browser") { BrowserUtil.browse(link) })
                 group.add(copy(link).apply { templatePresentation.text = "Copy Link" })
             }
-            else -> group.add(act("Open") { open(project, link, base) })
+            else -> missingFile(link, base)?.let { f ->
+                // Datei fehlt: Pfad trotzdem kopierbar, Ordner darüber zeigen (umbenannt oder verschoben?).
+                group.add(copy(f.path).apply { templatePresentation.text = "Copy Path" })
+                existingParent(f)?.let { d -> group.add(act(revealLabel(f, d)) { com.intellij.ide.actions.RevealFileAction.openDirectory(d) }) }
+            } ?: group.add(act("Open") { open(project, link, base) })
         }
         return group
     }
@@ -770,6 +850,10 @@ object Rewinds {
  * Liest das Protokoll einer Session (JSONL von Claude Code) nach und nach: Nur neue, vollständige Zeilen werden gelesen.
  * Seitenpfade (Subagenten), Meta-Einträge und Tool-Ergebnisse bleiben weg.
  */
+/** Ausgabe von /model bzw. /effort im Protokoll (Claude Code 2.1.355). */
+private val SET_MODEL = Regex("^Set model to `([^`]+)`")
+private val SET_EFFORT = Regex("^Set effort level to (\\w+)")
+
 class Transcript(val path: String) {
     val entries = mutableListOf<TranscriptEntry>()
     var title: String? = null
@@ -789,6 +873,14 @@ class Transcript(val path: String) {
     @Volatile var apiModel: String? = null
         private set
     @Volatile var apiEffort: String? = null
+        private set
+    /**
+     * Per /model bzw. /effort gesetzt ("Set model to `Opus 5.6`", "Set effort level to low"), noch ohne API-Anfrage danach.
+     * statusline.json hinkte hinterher - der Kopf zeigte "Opus 5.5", obwohl gerade Opus 5.6 gewählt war (2026-12-22).
+     */
+    @Volatile var setModel: String? = null
+        private set
+    @Volatile var setEffort: String? = null
         private set
     /**
      * Advisor-Modell (/advisor) der letzten Antwort: Claude Code schreibt es als `advisorModel` an jede Assistenten-Zeile,
@@ -849,9 +941,9 @@ class Transcript(val path: String) {
         val end = bytes.lastIndexOf('\n'.code.toByte())
         if (end < 0) return false
         offset += end + 1
-        val before = listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel)
+        val before = listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel, setModel, setEffort)
         String(bytes, 0, end, Charsets.UTF_8).lineSequence().forEach { line -> if (line.isNotBlank()) runCatching { parse(JsonParser.parseString(line).asJsonObject) } }
-        return listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel) != before
+        return listOf(entries.size, title, background.keys.toList(), remote, apiModel, apiEffort, advisorModel, setModel, setEffort) != before
     }
 
     private fun JsonObject.str(k: String) = get(k)?.takeIf { it.isJsonPrimitive }?.asString
@@ -871,8 +963,8 @@ class Transcript(val path: String) {
             "custom-title" -> o.str("customTitle")?.takeIf { it.isNotBlank() }?.let { title = it; customTitle = true }
             "bridge-session" -> remote = !o.str("bridgeSessionId").isNullOrEmpty()
             "api-request" -> if (o.str("querySource").let { it == null || it == "repl_main_thread" }) o.getAsJsonObject("params")?.let { p ->
-                p.str("model")?.let { apiModel = it }
-                p.getAsJsonObject("output_config")?.str("effort")?.let { apiEffort = it }
+                p.str("model")?.let { apiModel = it; setModel = null }
+                p.getAsJsonObject("output_config")?.str("effort")?.let { apiEffort = it; setEffort = null }
             }
             // Während Claude arbeitet abgeschickte Prompts stehen nur als Anhang im Protokoll.
             "attachment" -> {
@@ -1085,6 +1177,8 @@ class Transcript(val path: String) {
         Regex("(?s)<local-command-stdout>(.*?)</local-command-stdout>").find(text)?.let { m ->
             // "(ctrl+o to see full summary)" gilt nur im Terminal - hier klappt die Zusammenfassung per Klick auf.
             val out = m.groupValues[1].replace(Regex("\u001B\\[[0-9;]*m"), "").replace(Regex("\\s*\\(ctrl\\+o[^)]*\\)"), "").trim()
+            SET_MODEL.find(out)?.let { setModel = it.groupValues[1] }
+            SET_EFFORT.find(out)?.let { setEffort = it.groupValues[1].lowercase() }
             return if (out.isEmpty()) null else TranscriptEntry(TranscriptEntry.Kind.NOTE, out)
         }
         // Prompt aus der IDE über den wartenden Stop-Hook: Claude Code 2.1.327 schreibt ihn als <task-notification> mit
@@ -1170,8 +1264,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private var limit = MAX_ENTRIES
 
     /** Stil mit den Farben des aktuellen Themes - nach einem Wechsel neu gebaut (die Farben stehen als Text im CSS). */
+    // Unterstreichen beim Darüberfahren macht ein eigener Listener (pane), damit die Uhrzeit am Prompt nicht wie ein Link wirkt.
     private fun styledKit() = HTMLEditorKitBuilder().withViewFactoryExtensions(
-        com.intellij.util.ui.ExtendableHTMLViewFactory.Extensions.WORD_WRAP, BUBBLE).build().also { kit ->
+        com.intellij.util.ui.ExtendableHTMLViewFactory.Extensions.WORD_WRAP, BUBBLE).withUnderlinedHoveredHyperlink(false).build().also { kit ->
             val fg = UIUtil.getContextHelpForeground()
             val grey = "#%02x%02x%02x".format(fg.red, fg.green, fg.blue)
             val bg = JBColor.namedColor("EditorTabs.underlinedTabBackground", JBColor(0xEEF2F8, 0x2E3440))
@@ -1191,6 +1286,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             kit.styleSheet.addRule(".pending { color: $grey; }")
             kit.styleSheet.addRule(".copyline { font-size: 90%; margin-top: 0; margin-bottom: 2px; }")
             kit.styleSheet.addRule("a.copy { color: $grey; text-decoration: none; }")
+            kit.styleSheet.addRule("a.stamp { color: $grey; text-decoration: none; }")
             kit.styleSheet.addRule(".time { color: $grey; font-size: 90%; padding: 0 0 0 ${JBUI.scale(12)}px; text-align: right; vertical-align: top; }")
             kit.styleSheet.addRule("td.prompt { padding: 0; vertical-align: top; }")
         }
@@ -1198,6 +1294,17 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private val pane = JEditorPane().apply {
         editorKit = styledKit()
         isEditable = false
+        // Links beim Darüberfahren unterstreichen wie im Kit der IDE - außer der Uhrzeit: Sie ist nur ein Link, weil Swing-HTML
+        // kein title-Attribut kennt, klicken kann man sie nicht (Nutzer 2026-12-22).
+        addHyperlinkListener { e ->
+            if (e.eventType != HyperlinkEvent.EventType.ENTERED && e.eventType != HyperlinkEvent.EventType.EXITED) return@addHyperlinkListener
+            if (e.description?.startsWith(TIME_LINK) == true) return@addHyperlinkListener
+            val el = e.sourceElement ?: return@addHyperlinkListener
+            if (el.name == "img") return@addHyperlinkListener
+            val a = el.attributes.getAttribute(javax.swing.text.html.HTML.Tag.A) as? javax.swing.text.MutableAttributeSet ?: return@addHyperlinkListener
+            a.addAttribute(javax.swing.text.html.CSS.Attribute.TEXT_DECORATION, if (e.eventType == HyperlinkEvent.EventType.ENTERED) "underline" else "none")
+            (el.document as? javax.swing.text.StyledDocument)?.setCharacterAttributes(el.startOffset, el.endOffset - el.startOffset, a, false)
+        }
         addHyperlinkListener { e ->
             if (e.eventType != HyperlinkEvent.EventType.ACTIVATED) return@addHyperlinkListener
             val link = e.description ?: e.url?.toString() ?: return@addHyperlinkListener
@@ -1208,6 +1315,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 return@addHyperlinkListener
             }
             if (link.startsWith(REWIND_LINK)) { rewind(link.removePrefix(REWIND_LINK)); return@addHyperlinkListener }
+            if (link.startsWith(TIME_LINK)) return@addHyperlinkListener
             if (link.startsWith(REACT_LINK)) {
                 val at = (e.inputEvent as? java.awt.event.MouseEvent)?.point ?: java.awt.Point(0, 0)
                 ReactionPopup.show(this, at) { emoji -> react(emoji) }
@@ -1236,7 +1344,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 link.removePrefix(STEPS_LINK).toIntOrNull()?.let { if (!expanded.remove(it)) expanded += it; renderTranscript(force = false) }
                 return@addHyperlinkListener
             }
-            SessionLinks.open(project, link, baseDir())
+            if (SessionLinks.open(project, link, baseDir()) != null) SessionLinks.showMissing(SessionLinks.clickPoint(this, e), link, baseDir())
         }
         // Tooltips für Slash-Befehle und Datei-Links (Swing-HTML zeigt kein title-Attribut an).
         addMouseMotionListener(object : java.awt.event.MouseMotionAdapter() {
@@ -1248,15 +1356,20 @@ private class SessionEditor(private val project: Project, private val file: Sess
             override fun mouseMoved(e: java.awt.event.MouseEvent) {
                 updateCopyHover(e.point)
                 val href = linkAt(e.point)
+                // Uhrzeit: kein Hand-Cursor (den setzt der LinkController des Kits vor uns bei jedem Link).
+                if (href?.startsWith(TIME_LINK) == true && cursor.type != java.awt.Cursor.DEFAULT_CURSOR) cursor = java.awt.Cursor.getDefaultCursor()
                 val tip = when {
                     href?.startsWith(RUN_LINK) == true -> "Run now"
                     href?.startsWith(PROMPT_LINK) == true -> "Use as prompt"
                     href?.startsWith(REWIND_LINK) == true -> "Rewind to before this prompt…"
                     href?.startsWith(LOCAL_TERM) == true -> "Open Claude Code's own dialog in the terminal"
+                    href?.startsWith(TIME_LINK) == true -> href.removePrefix(TIME_LINK).toLongOrNull()?.let { fullDate.format(java.time.Instant.ofEpochMilli(it)) }
                     href == null || href.startsWith(STEPS_LINK) || href.startsWith(TOOL_LINK) || href == MORE_LINK ||
                         href.startsWith(COPY_LINK) || href.startsWith(REACT_LINK) || href == LOCAL_CLOSE -> null
                     // Datei-/Ordner-Links: Pfad zeigen; das Dateisystem nur abfragen, wenn sich der Link ändert.
-                    else -> if (href == tipHref) tipText else SessionLinks.pathTip(project, href, baseDir()).also { tipHref = href; tipText = it }
+                    // Fehlt das Ziel, gleich beim Darüberfahren sagen - nicht erst nach einem Klick ohne Wirkung.
+                    else -> if (href == tipHref) tipText else (SessionLinks.pathTip(project, href, baseDir())
+                        ?: SessionLinks.missing(href, baseDir())).also { tipHref = href; tipText = it }
                 }
                 if (tip != toolTipText) toolTipText = tip
             }
@@ -1276,6 +1389,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
                 if (javax.swing.SwingUtilities.isLeftMouseButton(e) && pressed != null && !clickDragged && clickRenders > 0 && linkAt(e.point) == null)
                     this@apply.fireHyperlinkUpdate(HyperlinkEvent(this@apply, HyperlinkEvent.EventType.ACTIVATED, null, pressed))
                 if (javax.swing.SwingUtilities.isLeftMouseButton(e)) clickHref = null
+                // Klick auf die Uhrzeit: Der Klick blendet den Tooltip aus - mit einer neuen Mausbewegung kommt er wieder.
+                if (linkAt(e.point)?.startsWith(TIME_LINK) == true) SwingUtilities.invokeLater {
+                    this@apply.dispatchEvent(java.awt.event.MouseEvent(this@apply, java.awt.event.MouseEvent.MOUSE_MOVED,
+                        System.currentTimeMillis(), 0, e.x, e.y, 0, false))
+                }
                 popup(e)
             }
             override fun mouseExited(e: java.awt.event.MouseEvent) = updateCopyHover(null)
@@ -1476,12 +1594,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
     // Darf in der Breite schrumpfen, nie in der Höhe: Mindesthöhe 0 ließ BoxLayout die Zeile oben anheften und unten
     // abschneiden (2026-11-16, Unterlängen fehlten).
     private val status = object : JBLabel() { override fun getMinimumSize() = java.awt.Dimension(0, preferredSize.height) }
-    /** Arbeitsordner der Session; Klick zeigt ihn im Finder bzw. Explorer. */
-    private val dirLink = object : ActionLink("", { _: java.awt.event.ActionEvent -> currentDir()?.let { com.intellij.ide.actions.RevealFileAction.openDirectory(File(it)) } }) {
+    /** Arbeitsordner der Session - in der Leiste nur Anzeige, anklickbar ist er im Overlay (2026-12-22). */
+    private val dirLabel = object : JBLabel() {
         override fun getMinimumSize() = java.awt.Dimension(0, preferredSize.height)
     }.apply {
         foreground = UIUtil.getContextHelpForeground()
-        toolTipText = "Working directory of the session - click to reveal"
         horizontalAlignment = javax.swing.SwingConstants.LEFT
         // Darf schrumpfen: Bei schmalem Reiter wird der Pfad mit "…" gekürzt, statt unter "Show Terminal" zu liegen.
     }
@@ -1492,6 +1609,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         border = JBUI.Borders.emptyLeft(12)
     }
     private val headerLinks = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply { isOpaque = false }
+    // Links senkrecht mittig wie die Texte links (FlowLayout setzt sie sonst oben an). Eigene Tooltips, darum ohne Overlay.
+    private val headerEast = JPanel(java.awt.GridBagLayout()).apply { isOpaque = false; add(headerLinks) }
     // Links und Status bekommen ihre volle Breite, die Mitte (Pfad, dann Limits) den Rest - BorderLayout.WEST mit Status und
     // Pfad überlagerte bei schmalem Reiter die Links (2026-11-15).
     private val header = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
@@ -1501,32 +1620,163 @@ private class SessionEditor(private val project: Project, private val file: Sess
         add(JPanel().apply {
             isOpaque = false
             layout = BoxLayout(this, BoxLayout.X_AXIS)
-            add(status); add(Box.createHorizontalStrut(JBUI.scale(12))); add(dirLink); add(Box.createHorizontalGlue()); add(limits)
+            add(status); add(Box.createHorizontalStrut(JBUI.scale(12))); add(dirLabel); add(Box.createHorizontalGlue()); add(limits)
         }, BorderLayout.CENTER)
-        // Links senkrecht mittig wie die Texte links (FlowLayout setzt sie sonst oben an).
-        add(JPanel(java.awt.GridBagLayout()).apply { isOpaque = false; add(headerLinks) }, BorderLayout.EAST)
+        add(headerEast, BorderLayout.EAST)
     }
     private var limitsReadAt = 0L
-    private var limitTips: List<String> = emptyList()
+
+    /** Zeile im Overlay: Name | Balken (ohne Prozent keiner) | Text als HTML. */
+    private class UsageRow(val name: String, val pct: Double?, val html: String)
+    private var usageRows: List<UsageRow> = emptyList()
+    /** Modell (Anzeigename und ID) und Effort dieser Session aus statusline.json, sonst aus der letzten API-Anfrage. */
+    private var shownModel: String? = null
+    private var shownModelId: String? = null
+    private var shownEffort: String? = null
+    /** Warum Modell und Effort gerade nicht wählbar sind (null = wählbar); gesetzt in [updateState]. */
+    private var settingsBlocked: String? = "Claude is still starting"
+    /**
+     * Im Overlay gewählt, aber noch nicht bestätigt: Die Statuszeile meldet den neuen Wert erst nach der nächsten Antwort - bis
+     * dahin gilt die Wahl als aktiv, sonst spränge der Chip zurück und es wirkte kaputt. Befehl → Wert und Zeitpunkt.
+     */
+    private val requested = HashMap<String, Pair<String, Long>>()
+    private var overlayKey: String? = null
 
     /**
-     * Ein Tooltip mit allem, was die Kopfzeile zeigt (Status, Ordner, Modell, Kontext, Limits) plus die Reset-Zeiten - an jedem
-     * Teil gleich, denn bei schmalem Reiter sind die Texte mit "…" gekürzt (2026-11-18).
+     * Overlay unter der Kopfzeile statt Tooltip (2026-12-22): Modell und Effort groß oben, Status, Ordner zum Anklicken, Modell
+     * und Effort zum Wählen, darunter Kontext und Limits. Erscheint beim Darüberfahren irgendwo auf der Leiste, außer über den
+     * Icon-Knöpfen rechts.
      */
+    private val overlay = HeaderOverlay(header, headerEast, this) { overlayKey = null; overlayContent() }
+
+    /** Offenes Overlay neu aufbauen, wenn sich etwas geändert hat (nicht bei jedem Takt - sonst flackert der Hover). */
     private fun updateHeaderTip() {
-        val lines = mutableListOf<String>()
-        status.text?.takeIf { it.isNotBlank() }?.let { lines += "<b>${StringUtil.escapeXmlEntities(it)}</b>" }
-        currentDir()?.let { lines += StringUtil.escapeXmlEntities(it) }
-        // <nobr>: Der Tooltip der IDE bricht HTML sonst schon bei rund 250 px um - Pfad und Rücksetzzeit rissen mitten
-        // durch ("Do. 00:" / "20", 2026-11-18).
-        val head = lines.joinToString("<br>") { "<nobr>$it</nobr>" }
-        // Modell, Kontext und Limits als Tabelle: Name | Balken in der Farbe des Verbrauchs | Prozent und Rücksetzzeit.
-        val rows = limitTips.takeIf { it.isNotEmpty() }?.joinToString("", "<table cellspacing=\"0\" cellpadding=\"2\">", "</table>")
-        val tip = listOfNotNull(head.takeIf { it.isNotEmpty() }, rows).takeIf { it.isNotEmpty() }?.joinToString("<br>", "<html>", "</html>")
-        if (status.toolTipText != tip) status.toolTipText = tip
-        if (limits.toolTipText != tip) limits.toolTipText = tip
-        val dirTip = tip?.replace("</html>", "<br><br>Click to reveal the folder</html>")
-        if (dirLink.toolTipText != dirTip) dirLink.toolTipText = dirTip
+        if (!overlay.isOpen) return
+        val key = overlayState()
+        if (key == overlayKey) return
+        overlay.refresh()
+        overlayKey = key
+    }
+
+    private fun overlayState(): String = listOf(status.text, status.foreground, currentDir(), shownModel, shownEffort,
+        transcript?.advisorModel, settingsBlocked, activeValue("model"), activeValue("effort"),
+        usageRows.joinToString { it.name + it.pct + it.html }).joinToString("|")
+
+    /** Familie eines Modells ("claude-opus-5-6[1m]" → "opus"), passend zu den Kurznamen von /model. */
+    private fun family(id: String): String? = listOf("fable", "opus", "sonnet", "haiku").firstOrNull { id.contains(it, ignoreCase = true) }
+
+    /** Als aktiv markierter Wert im Overlay: eine noch unbestätigte Wahl, sonst der gemeldete. */
+    private fun activeValue(cmd: String): String? {
+        val reported = when (cmd) {
+            "model" -> shownModelId?.let { family(it) }
+            else -> shownEffort
+        }
+        requested[cmd]?.let { (value, at) ->
+            val confirmed = reported != null && reported.equals(value, true)
+            if (!confirmed && System.currentTimeMillis() - at < REQUEST_MS) return value
+            requested.remove(cmd)
+        }
+        return reported
+    }
+
+    private fun chooseSetting(cmd: String, value: String) {
+        if (settingsBlocked != null) return
+        requested[cmd] = value to System.currentTimeMillis()
+        runCommand("/$cmd $value", card = false)
+        overlay.refresh(); overlayKey = overlayState()
+        // Claude Code fragt bei manchen Wechseln nach (/model mitten in der Session: "1. Yes, switch to Sonnet 5.6"). Die
+        // Auswahl steht nur im Terminal - es nach vorn holen, sonst wirkte der Klick wirkungslos (2026-12-22).
+        val tab = file.tab ?: return
+        var tries = 0
+        javax.swing.Timer(400) { ev ->
+            if (SessionTerminals.awaitsChoice(project, tab)) {
+                (ev.source as javax.swing.Timer).stop()
+                overlay.close()
+                SessionTerminals.show(project, tab)
+                notice("Claude Code asks you to confirm the switch in the terminal", error = false, warn = true)
+            } else if (++tries >= 8) (ev.source as javax.swing.Timer).stop()
+        }.start()
+    }
+
+    private fun overlayContent(): JComponent {
+        val muted = UIUtil.getContextHelpForeground()
+        val panel = JPanel(java.awt.GridBagLayout()).apply { isOpaque = false }
+        val gb = com.intellij.util.ui.GridBag().setDefaultAnchor(java.awt.GridBagConstraints.WEST)
+        fun full(c: JComponent, top: Int = 0) = panel.add(c, gb.nextLine().next().coverLine().fillCellHorizontally().insetTop(top))
+
+        // Kopf: Modell groß, Effort als farbige Marke daneben.
+        val head = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { isOpaque = false }
+        head.add(JBLabel(shownModel ?: "Model not known yet").apply {
+            font = JBUI.Fonts.label().biggerOn(4f).asBold()
+            if (shownModel == null) foreground = muted
+        })
+        shownEffort?.let { e ->
+            head.add(Box.createHorizontalStrut(JBUI.scale(10)))
+            head.add(OverlayChip("effort $e", selected = true, enabled = true, emphasis = true))
+        }
+        transcript?.advisorModel?.let { a ->
+            head.add(Box.createHorizontalStrut(JBUI.scale(10)))
+            head.add(JBLabel("Advisor ${modelName(a)}").apply { foreground = muted })
+        }
+        full(head)
+        status.text?.takeIf { it.isNotBlank() }?.let { full(JBLabel(it).apply { foreground = status.foreground }, JBUI.scale(4)) }
+
+        // Ordner: anklickbar zeigt ihn im Finder bzw. Explorer.
+        currentDir()?.let { dir ->
+            full(ActionLink(dir) { com.intellij.ide.actions.RevealFileAction.openDirectory(File(dir)) }.apply {
+                icon = AllIcons.Nodes.Folder
+                toolTipText = "Reveal in ${com.intellij.ide.actions.RevealFileAction.getFileManagerName()}"
+            }, JBUI.scale(6))
+        }
+
+        // Modell und Effort wählen: schickt /model bzw. /effort an die Session.
+        full(com.intellij.ui.SeparatorComponent(JBColor.border(), com.intellij.ui.SeparatorOrientation.HORIZONTAL), JBUI.scale(10))
+        val enabled = settingsBlocked == null
+        // Beschriftung und Inhalt je Zeile in einem FlowLayout auf der Grundlinie, Beschriftung mit fester Breite: In zwei
+        // GridBag-Zellen saß sie höher als die Texte daneben (Prüfbild 2026-12-22).
+        val names = listOf("Model", "Effort") + usageRows.map { it.name }
+        val nameWidth = names.maxOf { JBLabel(it).preferredSize.width } + JBUI.scale(12)
+        fun name(text: String) = JBLabel(text).apply {
+            foreground = muted
+            preferredSize = java.awt.Dimension(nameWidth, preferredSize.height)
+        }
+        fun line(gap: Int) = JPanel(FlowLayout(FlowLayout.LEFT, gap, 0).apply { alignOnBaseline = true }).apply {
+            isOpaque = false
+            // FlowLayout setzt den Abstand auch vor das erste Element - Beschriftungen bündig mit dem Kopf halten.
+            border = JBUI.Borders.emptyLeft(-gap)
+        }
+        fun choices(cmd: String, label: String, top: Int) {
+            val row = line(JBUI.scale(4))
+            row.add(name(label))
+            val active = activeValue(cmd)
+            SlashArguments.fixed[cmd].orEmpty().filter { !it.name.startsWith("claude-") }.forEach { v ->
+                val selected = active != null && active.equals(v.name, true)
+                // Aktives Modell mit Version ("Opus 5.6"), die anderen mit Kurzname - welche Version ein Kurzname meint,
+                // weiß nur Claude Code.
+                // Nur, wenn der Chip das gemeldete Modell ist - bei einer noch offenen Wahl stand sonst "Opus 5.5" auf Sonnet.
+                val text = if (cmd == "model" && selected && shownModel != null && family(shownModelId.orEmpty()) == v.name) shownModel!!
+                    else OVERLAY_LABELS[v.name] ?: v.name
+                row.add(OverlayChip(text, selected, enabled, tooltip = v.description) { chooseSetting(cmd, v.name) })
+            }
+            full(row, top)
+        }
+        choices("model", "Model", JBUI.scale(10))
+        choices("effort", "Effort", JBUI.scale(6))
+        settingsBlocked?.let { full(JBLabel(it).apply { foreground = muted; font = JBUI.Fonts.smallFont() }, JBUI.scale(6)) }
+
+        // Kontext und Limits: Name | Balken in der Farbe des Verbrauchs | Prozent und Rücksetzzeit.
+        if (usageRows.isNotEmpty()) {
+            full(com.intellij.ui.SeparatorComponent(JBColor.border(), com.intellij.ui.SeparatorOrientation.HORIZONTAL), JBUI.scale(10))
+            usageRows.forEachIndexed { i, r ->
+                val top = JBUI.scale(if (i == 0) 10 else 4)
+                val row = line(0)
+                row.add(name(r.name))
+                r.pct?.let { row.add(UsageBars.Bar(it)); row.add(Box.createHorizontalStrut(JBUI.scale(8))) }
+                row.add(JBLabel("<html><nobr>${r.html}</nobr></html>"))
+                full(row, top)
+            }
+        }
+        return panel
     }
 
     private val statusBySession get() = SessionEditors.statusBySession
@@ -1540,9 +1790,10 @@ private class SessionEditor(private val project: Project, private val file: Sess
         if (now - limitsReadAt < 5000) return
         limitsReadAt = now
         val file = PlanLimits.data
-        if (!PlanLimits.isInstalled() || !file.isFile) { limits.text = ""; return }
-        val l = PlanLimits.read()
-        val o = runCatching { JsonParser.parseString(file.readText()).asJsonObject }.getOrNull()
+        // Ohne Statuszeilen-Skript keine Limits, Modell und Effort aber aus der letzten API-Anfrage im Protokoll.
+        val installed = PlanLimits.isInstalled() && file.isFile
+        val l = if (installed) PlanLimits.read() else null
+        val o = if (installed) runCatching { JsonParser.parseString(file.readText()).asJsonObject }.getOrNull() else null
         // statusline.json hält nur die Session, die zuletzt ihre Statuszeile aktualisiert hat - darum je Session merken,
         // sonst fehlten Modell, Effort und Kontext im Tooltip, sobald eine andere Session gearbeitet hat.
         o?.get("session_id")?.takeIf { it.isJsonPrimitive }?.asString?.let { sid ->
@@ -1552,47 +1803,51 @@ private class SessionEditor(private val project: Project, private val file: Sess
         }
         val mine = id?.let { statusBySession[it] }
         val parts = mutableListOf<String>()
-        val tips = mutableListOf<String>()
+        val rows = mutableListOf<UsageRow>()
+        fun str(vararg path: String): String? {
+            var e: com.google.gson.JsonElement? = mine
+            for (k in path) e = e?.takeIf { it.isJsonObject }?.asJsonObject?.get(k)
+            return e?.takeIf { it.isJsonPrimitive }?.asString
+        }
+        // Reihenfolge: eben per /model gesetzt (Protokoll) → letzte API-Anfrage → statusline.json. Die Statuszeile kommt erst mit
+        // der nächsten Antwort nach und zeigte nach /model noch das alte Modell.
+        val t = transcript
+        val statusId = str("model", "id")
+        val api = t?.apiModel
+        when {
+            t?.setModel != null -> { shownModelId = t.setModel; shownModel = t.setModel }
+            api != null && (statusId == null || statusId.substringBefore('[') != api.substringBefore('[')) -> { shownModelId = api; shownModel = modelName(api) }
+            else -> { shownModelId = statusId ?: api; shownModel = str("model", "display_name") ?: shownModelId?.let { modelName(it) } }
+        }
+        shownEffort = t?.setEffort ?: t?.apiEffort ?: str("effort", "level")
+        // Modell und Effort zusammen, damit man den Effort ohne Overlay sieht.
+        shownModel?.let { m -> parts += m + (shownEffort?.let { " · $it" } ?: "") }
         if (mine != null) {
-            fun str(vararg path: String): String? {
-                var e: com.google.gson.JsonElement? = mine
-                for (k in path) e = e?.takeIf { it.isJsonObject }?.asJsonObject?.get(k)
-                return e?.takeIf { it.isJsonPrimitive }?.asString
-            }
-            val model = str("model", "display_name")
-            val effort = str("effort", "level")
-            model?.let { parts += it }
-            model?.let { m -> tips += row("Model", "", StringUtil.escapeXmlEntities(m + (effort?.let { ", effort $it" } ?: ""))) }
-            // Advisor steht nicht in statusline.json, nur im Protokoll an jeder Antwort.
-            transcript?.advisorModel?.let { tips += row("Advisor", "", StringUtil.escapeXmlEntities(modelName(it))) }
             str("context_window", "used_percentage")?.toDoubleOrNull()?.let { pct ->
                 parts += "Context ${pct.toInt()} %"
                 val used = str("context_window", "total_input_tokens")?.toLongOrNull()
                 val size = str("context_window", "context_window_size")?.toLongOrNull()
                 fun k(n: Long) = if (n >= 1_000_000 && n % 1_000_000 == 0L) "${n / 1_000_000}M" else "${(n + 500) / 1000}k"
-                tips += row("Context", UsageBars.html(pct), pct(pct) + (if (used != null && size != null) " · ${k(used)} of ${k(size)} tokens" else ""))
+                rows += UsageRow("Context", pct, pct(pct) + (if (used != null && size != null) " · ${k(used)} of ${k(size)} tokens" else ""))
             }
         }
         val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE HH:mm").withZone(java.time.ZoneId.systemDefault())
-        // Tooltip: je Limit eine Zeile mit Verbrauch und Rücksetzzeit statt zwei getrennter Zeilen.
+        // Je Limit eine Zeile mit Verbrauch und Rücksetzzeit.
         fun limit(label: String, short: String, w: PlanLimits.Window) {
             parts += "$short ${w.usedPercent.toInt()} %"
-            tips += row(label, UsageBars.html(w.usedPercent), pct(w.usedPercent) +
+            rows += UsageRow(label, w.usedPercent, pct(w.usedPercent) +
                 (w.resetsAt?.let { " · resets ${fmt.format(it)} (${UsageBars.until(it)})" } ?: ""))
         }
         l?.fiveHour?.let { limit("5-hour", "5h", it) }
         l?.sevenDay?.let { limit("Weekly", "Week", it) }
         limits.text = parts.joinToString("  ·  ")
-        limitTips = tips
+        usageRows = rows
         updateHeaderTip()
         // Fast aufgebraucht: auffällig.
         val max = listOfNotNull(l?.fiveHour?.usedPercent, l?.sevenDay?.usedPercent).maxOrNull() ?: 0.0
         limits.foreground = if (max >= 60) UsageBars.color(max) else UIUtil.getContextHelpForeground()
     }
 
-    /** Zeile im Tooltip der Kopfzeile (schon HTML): Name | Balken | Text. */
-    private fun row(name: String, bar: String, text: String) =
-        "<tr><td><nobr>$name</nobr></td><td valign=\"middle\">$bar</td><td><nobr>$text</nobr></td></tr>"
 
     /** Prozent fett in der Farbe des Verbrauchs. */
     private fun pct(p: Double) = "<b><font color=\"${com.intellij.ui.ColorUtil.toHtmlColor(UsageBars.color(p))}\">${p.toInt()} %</font></b>"
@@ -2066,7 +2321,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
     private fun runCommand(cmd: String, card: Boolean = true) {
         if (card) StatusCards.handles(cmd)?.let { showCard(it); return }
         if (SlashArguments.needsValue(cmd) != null) { askValue(cmd); return }
-        if (holdForTrust("command")) return
+        if (holdForTrust("command") || holdForChoice("command")) return
         if (opensDialog(cmd)) file.tab?.let { t -> SwingUtilities.invokeLater { showDialogTerminal(t) } }
         val tab = file.tab ?: return
         if (terminalOpen && SessionTerminals.send(project, tab, cmd)) {
@@ -2250,7 +2505,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
     init {
         refresh()
         // ⌘C auf einer Markierung im Verlauf: Markdown statt dargestelltem Text; "⧉ Copy"-Links bleiben draußen.
-        MarkdownCopy.install(pane, this) { it.startsWith(COPY_LINK) || it.startsWith(REWIND_LINK) || it.startsWith(REACT_LINK) }
+        MarkdownCopy.install(pane, this) { it.startsWith(COPY_LINK) || it.startsWith(REWIND_LINK) || it.startsWith(REACT_LINK) || it.startsWith(TIME_LINK) }
         object : com.intellij.openapi.project.DumbAwareAction() {
             override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) = openSearch()
         }.registerCustomShortcutSet(com.intellij.openapi.actionSystem.CommonShortcuts.getFind(), root, this)
@@ -2289,8 +2544,12 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val o = sessionId?.let { statusBySession[it] } ?: return null
         fun str(a: String, b: String) = o.getAsJsonObject(a)?.get(b)?.takeIf { it.isJsonPrimitive }?.asString
         return when (cmd) {
-            "effort" -> str("effort", "level")
-            "model" -> str("model", "id")?.let { id -> listOf("fable", "opus", "sonnet", "haiku").firstOrNull { id.contains(it, ignoreCase = true) } }
+            "effort" -> shownEffort ?: str("effort", "level")
+            // Genau gewählte Version (claude-opus-5-6) vor dem Kurznamen - sonst galt "opus" auch bei Opus 5.5 als aktiv.
+            "model" -> (shownModelId ?: str("model", "id"))?.let { id ->
+                val base = id.substringBefore('[')
+                SlashArguments.fixed["model"]?.firstOrNull { it.name.equals(base, true) }?.name ?: family(id)
+            }
             else -> null
         }
     }
@@ -2373,7 +2632,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
             PromptHistory.getInstance(project).add(text); historyAt = -1
             resumeHere(id, text); return
         }
-        if (holdForTrust("prompt")) return
+        if (holdForTrust("prompt") || holdForChoice("prompt")) return
         val tab = file.tab
         // Steht im Terminal schon Text (z. B. ein "@datei" von „Send to Claude Code“), ginge er mit diesem Prompt ab: erst warnen,
         // ein zweites Senden mit demselben Text im Terminal schickt trotzdem.
@@ -2437,6 +2696,29 @@ private class SessionEditor(private val project: Project, private val file: Sess
      * Steht die Ordner-Freigabe noch, nichts ans Terminal geben: Die Frage schluckte den Text, das Enter wählte eine
      * Antwort, und der Prompt war weg - das Feld war schon geleert (2026-11-29). Stattdessen das Terminal zeigen.
      */
+    /**
+     * Zeigt Claude Code im Terminal eine nummerierte Auswahl ohne Freigabe-Hook (etwa die Rückfrage zu /model mitten in der
+     * Session), nichts hineinschicken: Der Text landete in der Auswahl, das Enter wählte eine Option (2026-12-22, "Prompts
+     * sperren und Terminal zeigen"). Freigaben (Claude wartet per Hook) beantwortet die Leiste bzw. Karte - die bleiben, wie sie sind.
+     */
+    private fun holdForChoice(what: String): Boolean {
+        val tab = file.tab ?: return false
+        if (!terminalOpen || !choiceAsked()) return false
+        logger<SessionEditor>().info("Handoff: $what held back, Claude Code shows a choice in the terminal")
+        SessionTerminals.show(project, tab)
+        notice("Claude Code asks something in the terminal - answer there first, then send again." +
+            if (what == "prompt") " Your prompt stays here." else "", warn = true)
+        return true
+    }
+
+    /** Nummerierte Auswahl im Terminal, die keine Freigabe ist (Claude wartet dann per Hook, siehe [holdForChoice]). */
+    private fun choiceAsked(id: String? = sessionId): Boolean {
+        val tab = file.tab ?: return false
+        val waiting = sessions.waiting(id)
+        if (waiting != null && !waiting.finished) return false
+        return SessionTerminals.awaitsChoice(project, tab)
+    }
+
     private fun holdForTrust(what: String): Boolean {
         val tab = file.tab ?: return false
         if (!trustAsked()) return false
@@ -2563,7 +2845,7 @@ private class SessionEditor(private val project: Project, private val file: Sess
         // `claude --resume` findet die Session nur im Startordner (2026-11-15: Resume landete im Unterordner).
         (path?.let { SessionEditors.startDir(it) } ?: info?.cwd?.takeIf { file.cwd == null })
             ?.takeIf { it != file.cwd }?.let { file.cwd = it; updateTabTitle(); SessionEditors.save(project) }
-        currentDir()?.let { SessionEditors.shortPath(it) }?.takeIf { it != dirLink.text }?.let { dirLink.text = it }
+        currentDir()?.let { SessionEditors.shortPath(it) }?.takeIf { it != dirLabel.text }?.let { dirLabel.text = it }
         updateState(id)
         updateSuggestion(id)
         updateLimits(id)
@@ -2626,7 +2908,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val today = java.time.LocalDate.now()
         val at = java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault())
         val text = if (at.toLocalDate() == today) time.format(Date(t)) else SimpleDateFormat("d.M. HH:mm").format(Date(t))
-        return text
+        // Als Link, weil Swing-HTML kein title-Attribut zeigt: Tooltip mit vollem Datum (Nutzer 2026-12-20).
+        return "<a class=\"stamp\" href=\"$TIME_LINK$t\">$text</a>"
     }
 
     /**
@@ -3186,17 +3469,35 @@ private class SessionEditor(private val project: Project, private val file: Sess
         val canSend = terminal || (id != null && sessions.canReply(id))
         // Claude Code fragt nach der Ordner-Freigabe (neues Terminal lief im Hintergrund, die Frage sah man nicht).
         val trust = terminal && trustAsked(id)
+        // Nummerierte Auswahl im Terminal (z. B. Rückfrage zu /model): nichts hineinschicken.
+        val choice = terminal && choiceAsked(id)
         // ConcurrentHashMap: `null in set` wirft.
         val wasSent = id != null && id in sessions.sent
         val tasks = backgroundTasks().size
         // Offene Karte zu einer Freigabe/Frage dieser Session: Sie ersetzt die Ja/Nein-Leiste unten (beides zugleich verwirrte).
         val askCard = id != null && HandoffService.getInstance(project).proposals.any { it.isPending && it.askSession == id }
         val attached = attachments()
-        val key = listOf(id, shellOnly, waiting?.at, waiting?.listening, working?.since, terminal, canSend, wasSent, tasks, askCard, attached.size, filesOpen, filesPanel.count, trust).joinToString("|")
+        // Modell und Effort im Overlay nur wählbar, wenn /model bzw. /effort sicher bei Claude ankommt - bei offener Freigabe
+        // im Terminal landete der Text sonst in deren Dialog.
+        settingsBlocked = when {
+            tab == null -> "Only sessions started here can switch (New Claude Session)"
+            shellOnly -> "Claude has exited - resume the session to switch"
+            !terminal -> "Terminal closed - resume the session to switch"
+            trust -> "Answer the folder trust question in the terminal first"
+            choice -> "Claude Code asks something in the terminal - answer there first"
+            waiting != null && !waiting.finished -> "Claude is waiting for your answer - reply first"
+            id == null -> "Claude is still starting"
+            else -> null
+        }.takeUnless { System.getProperty("handoff.screenshots") != null } // Screenshots: wie eine hier gestartete Session
+        updateHeaderTip()
+        val key = listOf(id, shellOnly, waiting?.at, waiting?.listening, working?.since, terminal, canSend, wasSent, tasks, askCard, attached.size, filesOpen, filesPanel.count, trust, choice).joinToString("|")
         if (key == stateKey) return
         stateKey = key
 
         val (text, color) = when {
+            // Vor "fertig": Die Rückfrage zu /model kommt nach der Antwort - sonst stand dort "Claude is done" und der Prompt
+            // schien grundlos nicht anzukommen.
+            choice -> "Claude Code asks something in the terminal" to JBColor(0xB04079, 0xC86A9A)
             waiting?.finished == true -> "Claude is done · ${time.format(Date(waiting.at))}" to JBColor(0x2A7AA0, 0x5AA8D0)
             waiting != null -> "Claude is waiting for you" to JBColor(0xB04079, 0xC86A9A)
             working != null || wasSent -> "Claude is working…" + (working?.let { " since ${time.format(Date(it.since))}" } ?: "") to JBColor(0x5A9E6F, 0x6FBF85)
@@ -3399,6 +3700,8 @@ private class SessionEditor(private val project: Project, private val file: Sess
             ?.takeUnless { it.startsWith("Result of h") && it.contains("handed over earlier through Handoff") }
             // Platzhalter einer frischen Session ("Try \"fix typecheck errors\"") ist kein Vorschlag.
             ?.takeUnless { it.startsWith("Try \"") }
+            // Option einer Auswahl ("1. Yes, switch to Sonnet 5.6") ist kein Vorschlag - Tab hätte sie als Prompt geholt.
+            ?.takeUnless { Regex("^\\d+\\.\\s").containsMatchIn(it) }
         if (s != suggestion) { suggestion = s; applyEmptyText() }
     }
 
@@ -3447,6 +3750,9 @@ private class SessionEditor(private val project: Project, private val file: Sess
         private const val REWIND_LINK = "handoff-rewind:"
         private const val COPY_LINK = "handoff-copy:"
         private const val REACT_LINK = "handoff-react:"
+        private const val TIME_LINK = "handoff-time:"
+        private val fullDate = java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm:ss", java.util.Locale.ENGLISH)
+            .withZone(java.time.ZoneId.systemDefault())
         private const val LOCAL_LINK = "handoff-local"
         private const val LOCAL_CLOSE = "handoff-local-close"
         private const val LOCAL_TERM = "handoff-local-term:"
@@ -3459,6 +3765,11 @@ private class SessionEditor(private val project: Project, private val file: Sess
         /** So lange steht ein Einstellungs-Befehl (/effort, /model, /focus) im Reiter, bevor er als gelaufen gilt. */
         private const val SETTING_MS = 3_000L
         private val SETTING_COMMANDS = setOf("effort", "model", "focus")
+        /** So lange gilt eine Wahl im Overlay als aktiv, bis die Statuszeile sie bestätigt. */
+        private const val REQUEST_MS = 20_000L
+        /** Beschriftung der Kurznamen von /model und /effort im Overlay. */
+        private val OVERLAY_LABELS = mapOf("default" to "Default", "fable" to "Fable", "opus" to "Opus", "sonnet" to "Sonnet",
+            "haiku" to "Haiku", "opusplan" to "Opus Plan")
         private const val FADE_MS = 800L
     }
 

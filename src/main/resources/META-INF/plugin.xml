@@ -30,7 +30,8 @@
   <li><b>Claude sessions in editor tabs</b>: start Claude Code from the IDE and work with it in an editor tab, the
       conversation formatted, prompts and slash commands sent to the terminal in the background. <code>/show-in-editor</code>
       opens a running session there, <b>Open in Handoff</b> in the terminal's menu shows the session of that tab, and
-      <b>↶</b> next to a prompt rewinds to before it. Copy code blocks and messages; the globe runs Remote Control.</li>
+      <b>↶</b> next to a prompt rewinds to before it. Hover the header to see and switch model and effort. Copy code blocks
+      and messages; the globe runs Remote Control.</li>
   <li><b>Sessions</b>: all Claude Code sessions of the project at a glance, with state, model, context use and running
       task, one click to their tab or terminal.</li>
   <li><b>Session logs (.jsonl)</b>: Claude Code's transcripts open as a readable conversation instead of raw JSON (switch
@@ -58,7 +59,9 @@
 </ul>
 
 <p>Works with Claude Code and other MCP clients. Not affiliated with Anthropic.</p>
-<p>You can support it via <a href="https://github.com/sponsors/phse">GitHub Sponsors</a> or buy me a coffee on <a href="https://ko-fi.com/phse_de">Ko-fi</a>.</p>
+<p>Like Handoff? You can support it via <a href="https://github.com/sponsors/phse">GitHub Sponsors</a> or <a href="https://ko-fi.com/phse_de">buy me a coffee on Ko-fi</a>. It helps keep it free and maintained. More tools at <a href="https://heckit.app">heckit.app</a>.</p>
+
+<p>Missing a feature, have an idea, or just want to share feedback? I would love to hear from you: <a href="mailto:plugin-ai-handoff@heckit.app">plugin-ai-handoff@heckit.app</a>.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

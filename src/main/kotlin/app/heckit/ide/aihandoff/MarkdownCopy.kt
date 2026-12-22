@@ -49,8 +49,10 @@ object MarkdownCopy {
         val end = maxOf(pane.selectionStart, pane.selectionEnd)
         if (start == end) return null
         val doc = pane.document as? HTMLDocument ?: return null
-        val md = runCatching { markdown(doc, start, end, skipHref) }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: pane.selectedText ?: return null
+        // Geschützte Leerzeichen (Einrückung von Prompts wird als &nbsp; gezeigt) als normale kopieren - im Editor standen
+        // sonst lauter NBSP-Zeichen statt Einrückung (Nutzer 2026-12-22). Das HTML behält sie, dort halten sie die Einrückung.
+        val md = (runCatching { markdown(doc, start, end, skipHref) }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: pane.selectedText ?: return null).replace('\u00a0', ' ')
         val html = runCatching { StringWriter().also { pane.editorKit.write(it, doc, start, end - start) }.toString() }.getOrNull()
         return MdTransferable(md, html)
     }

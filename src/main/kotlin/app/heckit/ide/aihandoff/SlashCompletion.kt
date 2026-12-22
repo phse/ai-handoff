@@ -52,7 +52,9 @@ object SlashArguments {
         "effort" to v("low" to "Fast, little thinking", "medium" to "Balanced", "high" to "More thinking",
             "xhigh" to "Even more thinking", "max" to "Deepest thinking, slowest"),
         "model" to v("default" to "The recommended model for your plan", "fable" to "Latest Fable", "opus" to "Latest Opus",
-            "sonnet" to "Latest Sonnet", "haiku" to "Latest Haiku, fastest", "opusplan" to "Opus in plan mode, Sonnet otherwise"),
+            "sonnet" to "Latest Sonnet", "haiku" to "Latest Haiku, fastest", "opusplan" to "Opus in plan mode, Sonnet otherwise",
+            // Feste Versionen (Claude Code 2.1.355 kennt Opus/Sonnet 5.6): bleiben, auch wenn der Kurzname weiterzieht.
+            "claude-opus-5-6" to "Opus 5.6", "claude-sonnet-5-6" to "Sonnet 5.6"),
     )
 
     /** Diese öffnen ohne Wert eine Auswahl im Terminal (im Session-Reiter unsichtbar - die Session wirkte hängend). */

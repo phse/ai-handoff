@@ -113,6 +113,9 @@ object SessionTerminals {
     /** Fragt Claude Code in diesem Reiter gerade, ob man dem Ordner vertraut (siehe [TerminalBridge.awaitsTrust])? */
     fun awaitsTrust(project: Project, tab: String): Boolean = guard("trust") { bridge(project).awaitsTrust(tab) } ?: false
 
+    /** Zeigt Claude Code in diesem Reiter gerade eine nummerierte Auswahl (siehe [TerminalBridge.awaitsChoice])? */
+    fun awaitsChoice(project: Project, tab: String): Boolean = guard("choice") { bridge(project).awaitsChoice(tab) } ?: false
+
     private fun <T> guard(what: String, block: () -> T): T? {
         if (!available) return null
         return try { block() } catch (e: LinkageError) { log.warn("Handoff: terminal API not usable ($what)", e); null }
@@ -138,6 +141,7 @@ class TerminalBridge(private val project: Project) {
         /** Namenskonvention für Handoffs Terminal-Reiter - nur solche räumt [closeOrphans] weg, nie "Claude" o. Ä. des Nutzers. */
         const val TAB_NAME = "Claude (Handoff)"
         /** Antworten der Ordner-Freigabe von Claude Code (siehe [awaitsTrust]). */
+        private val CHOICE = Regex("^❯\\s*\\d+\\.\\s+\\S.*")
         private const val TRUST_YES = "Yes, I trust this folder"
         private val TRUST_ANSWERS = listOf(TRUST_YES, "No, exit", "No, continue without these permissions")
     }
@@ -264,6 +268,19 @@ class TerminalBridge(private val project: Project) {
      * Auswahl zeigt wie die Eingabezeile "❯" - steht die letzte solche Zeile nicht bei einer Antwort der Frage, ist die
      * Frage schon beantwortet und die Eingabezeile darunter.
      */
+    /**
+     * Nummerierte Auswahl von Claude Code statt Eingabezeile, etwa "❯ 1. Yes, switch to Sonnet 5.6" nach /model sonnet
+     * mitten in der Session: Die letzte Zeile mit "❯" ist dann eine Option, nicht das Eingabefeld. Text an das Terminal landete
+     * in der Auswahl - der Klick auf "Sonnet" im Overlay wirkte erst beim zweiten Mal (2026-12-22).
+     */
+    fun awaitsChoice(id: String): Boolean {
+        if (!isOpen(id)) return false
+        val (regular, alternative) = TerminalApi.outputTails(tabs[id]!!, 4_000L)
+        val lines = (if (alternative.text.isNotBlank()) alternative else regular).text.lines().takeLast(40)
+            .map { it.replace('\u00a0', ' ').trim().trim('│').trim() }
+        return lines.lastOrNull { it.startsWith("❯") }?.let { CHOICE.matches(it) } == true
+    }
+
     fun awaitsTrust(id: String): Boolean {
         if (!isOpen(id)) return false
         val (regular, alternative) = TerminalApi.outputTails(tabs[id]!!, 4_000L)
