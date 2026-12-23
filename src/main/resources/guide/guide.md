@@ -523,6 +523,10 @@ you want: **Send to Claude** hands the prompt to a Claude Code session of this p
 
 <!-- Newest version first. The first line under a version heading is shown as a one-line notice after an update. -->
 
+### 1.19.1
+
+The session overlay opens only over the header of the visible session tab, no longer over editor tabs.
+
 ### 1.19.0
 
 Hover the session tab header for an overlay with model, effort, folder and limits - and choose the **model** and

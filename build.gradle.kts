@@ -79,6 +79,11 @@ intellijPlatform {
             untilBuild = provider { null }
         }
         changeNotes = """
+            <h3>1.19.1</h3>
+            <ul>
+              <li>The session tab overlay no longer opens when hovering editor tabs or another tab that covers a session
+                  tab - only over the header of the visible session.</li>
+            </ul>
             <h3>1.19.0</h3>
             <ul>
               <li>Session tab header: hover anywhere on it for an overlay with the model (large) and effort, the folder as a

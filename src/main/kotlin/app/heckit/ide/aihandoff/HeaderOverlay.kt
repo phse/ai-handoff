@@ -95,7 +95,14 @@ class HeaderOverlay(
         // Etwas Luft nach unten: Rahmen von Leiste und Popup sollen beim Hinüberfahren keine Lücke lassen.
         r.height += JBUI.scale(GAP)
         if (!r.contains(p)) return false
-        return exclude?.let { ex -> screenRect(ex)?.contains(p) } != true
+        if (exclude?.let { ex -> screenRect(ex)?.contains(p) } == true) return false
+        // Nur, wenn unter der Maus wirklich die Leiste (bzw. der Reiter darunter) liegt: Ein verdeckter Session-Reiter
+        // (anderer Editor-Reiter aktiv, z. B. PDF) zählte sonst als sichtbar, und das Overlay ging schon beim Überfahren
+        // der Editor-Reiter auf (2026-12-23).
+        val pane = javax.swing.SwingUtilities.getRootPane(anchor)?.layeredPane ?: return false
+        val local = Point(p).also { javax.swing.SwingUtilities.convertPointFromScreen(it, pane) }
+        val hit = javax.swing.SwingUtilities.getDeepestComponentAt(pane, local.x, local.y) ?: return false
+        return javax.swing.SwingUtilities.isDescendingFrom(hit, anchor.parent ?: anchor)
     }
 
     private fun overPopup(p: Point): Boolean {
